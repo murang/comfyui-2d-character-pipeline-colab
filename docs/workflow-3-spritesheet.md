@@ -30,7 +30,7 @@ The driver auto-discovers the newest mp4 in that folder and stages it to
 
 **Workflow file:** `F:/ComfyUI/user/default/workflows/w3-spritesheet/workflow_api.json` — holds the fixed nodes up through the per-frame RGBA batch (node 25). The driver appends the per-frame slice + stitch chain dynamically based on `NUM_FRAMES`.
 
-**Driver:** `F:/ComfyUI/user/run_w3_spritesheet.py` — edit `ANIMATION_NAME`, `NUM_FRAMES`, `CELL_SIZE`, `RMBG_MODEL` at the top, then run with `F:/ComfyUI/.venv/Scripts/python.exe F:/ComfyUI/user/run_w3_spritesheet.py`.
+Run the [W3 driver](../drivers/run_w3_spritesheet.py) from this repository. Use `--source-video <path>` to select an MP4, `--frames` to set the number of cells and `--color` to retain the source colors. The default export is greyscale RGBA.
 
 ### Node graph
 

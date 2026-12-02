@@ -1,52 +1,24 @@
-"""Enqueue w2-video-gen/workflow_api.json for a single animation.
+"""Generate a Wan 2.2 animation from a W1 keyframe or an explicit source image.
 
-Takes the posed keyframe from Workflow 1 and generates a short mp4
-using WAN 2.2 14B i2v (Q5_K_M GGUF) with two-stage MoE eviction.
-
-Resolves ANIMATION_NAME automatically: finds the LATEST versioned dir
-matching ANIMATION_NAME_BASE under F:/ComfyUI/output/character_pipeline/
-base_animations/. If only <BASE> exists, uses that; if <BASE>_2 / <BASE>_3
-exist, uses the highest numbered one. This pairs with W1's auto-versioning.
-
-The keyframe is auto-discovered from that dir's poses/ folder (the latest
-posed_*.png) and staged to F:/ComfyUI/input/ as
-keyframe_<resolved_name>.png.
-
-Output saved at:
-    F:/ComfyUI/output/character_pipeline/base_animations/<resolved_name>/
-        <resolved_name>_NNNNN_.mp4
-
-Run with (from the repo root):
-    python drivers/run_w2_video_gen.py
-(or whatever ComfyUI-compatible Python interpreter you use; the script
-only needs `urllib`, no extra dependencies).
+With no arguments, follow the latest version of idle_breathing under the
+original local ComfyUI installation. Run with --help for Colab options.
 """
+import argparse
 import json
-import re
-import shutil
-import sys
-import time
-import urllib.request
 from pathlib import Path
 
-COMFY_URL = "http://127.0.0.1:8000"
-INPUT_DIR = Path(r"F:/ComfyUI/input")
-OUTPUT_DIR = Path(r"F:/ComfyUI/output")
-WORKFLOW_PATH = Path(__file__).parent.parent / "workflows" / "w2-video-gen" / "workflow_api.json"
-ANIM_ROOT = OUTPUT_DIR / "character_pipeline" / "base_animations"
+if __package__:
+    from . import workflow_client as client
+    from .motion_presets import MOTIONS, motion_prompts
+else:
+    import workflow_client as client
+    from motion_presets import MOTIONS, motion_prompts
 
-# --- per-run knobs ---
+WORKFLOW_PATH = Path(__file__).parent.parent / "workflows" / "w2-video-gen" / "workflow_api.json"
 ANIMATION_NAME_BASE = "idle_breathing"
 SEED = 92003
 NUM_FRAMES = 33
 FPS = 16
-
-# WAN 2.2 requires length satisfies 4n+1 (9, 13, 17, 21, 25, 33, 49, 81, ...).
-# Catch here instead of after ~2 min inside the KSampler.
-assert (NUM_FRAMES - 1) % 4 == 0, (
-    f"NUM_FRAMES={NUM_FRAMES} violates WAN's 4n+1 rule "
-    "(valid: 9, 13, 17, 21, 25, 33, 49, 81)"
-)
 
 POS_PROMPT = (
     "A small chibi cartoon character stands perfectly still in place on a "
@@ -83,102 +55,11 @@ NEG_PROMPT = (
 )
 
 
-def resolve_latest_animation_name(base: str) -> str:
-    """Return the highest-numbered versioned dir for `base`.
-
-    Checks <base>, <base>_2, <base>_3, ... and returns the highest numbered
-    one that exists on disk. Raises if nothing matches.
-    """
-    candidates: list[tuple[int, str]] = []
-    if (ANIM_ROOT / base).exists():
-        candidates.append((1, base))
-    pat = re.compile(rf"^{re.escape(base)}_(\d+)$")
-    if ANIM_ROOT.exists():
-        for child in ANIM_ROOT.iterdir():
-            if not child.is_dir():
-                continue
-            m = pat.match(child.name)
-            if m:
-                candidates.append((int(m.group(1)), child.name))
-    if not candidates:
-        raise RuntimeError(
-            f"no animation dir matching base '{base}' under {ANIM_ROOT}. "
-            "Run W1 first."
-        )
-    candidates.sort(key=lambda p: p[0])
-    return candidates[-1][1]
-
-
-def latest_posed_keyframe(animation_name: str) -> Path:
-    poses_dir = ANIM_ROOT / animation_name / "poses"
-    if not poses_dir.exists():
-        raise RuntimeError(f"poses dir missing: {poses_dir}. Run W1 first.")
-    candidates = sorted(
-        poses_dir.glob(f"posed_{animation_name}*.png"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    if not candidates:
-        raise RuntimeError(
-            f"no posed_*.png in {poses_dir}. Run W1 first (or ANIMATION_NAME_BASE mismatch)."
-        )
-    return candidates[0]
-
-
-def post_prompt(workflow: dict) -> str:
-    body = json.dumps({"prompt": workflow}).encode()
-    req = urllib.request.Request(
-        f"{COMFY_URL}/prompt",
-        data=body,
-        headers={"Content-Type": "application/json"},
-    )
-    resp = json.loads(urllib.request.urlopen(req).read().decode())
-    if "prompt_id" not in resp:
-        raise RuntimeError(f"comfyui rejected workflow: {resp}")
-    return resp["prompt_id"]
-
-
-def wait_for(prompt_id: str, timeout_s: int = 1800) -> dict:
-    start = time.time()
-    last_log = 0.0
-    while True:
-        try:
-            history = json.loads(
-                urllib.request.urlopen(f"{COMFY_URL}/history/{prompt_id}").read().decode()
-            )
-        except Exception as e:
-            history = {}
-            if time.time() - last_log > 10:
-                print(f"  ...waiting for {prompt_id} ({e})")
-                last_log = time.time()
-        if prompt_id in history:
-            entry = history[prompt_id]
-            status = entry.get("status", {})
-            if status.get("status_str") == "error":
-                raise RuntimeError(f"job {prompt_id} errored: {status.get('messages')}")
-            return entry
-        if time.time() - start > timeout_s:
-            raise TimeoutError(f"job {prompt_id} did not finish within {timeout_s}s")
-        if time.time() - last_log > 20:
-            print(f"  ...waiting for {prompt_id}")
-            last_log = time.time()
-        time.sleep(2)
-
-
-def output_files(history_entry: dict) -> list[Path]:
-    files: list[Path] = []
-    for node_outputs in history_entry.get("outputs", {}).values():
-        for key in ("videos", "images"):
-            for spec in node_outputs.get(key, []) or []:
-                sub = spec.get("subfolder", "")
-                fn = spec.get("filename")
-                if fn:
-                    files.append(OUTPUT_DIR / sub / fn)
-    return files
-
-
-def build_workflow(animation_name: str, keyframe_image: str) -> dict:
-    wf = json.loads(WORKFLOW_PATH.read_text())
+def build_workflow(animation_name: str, keyframe_image: str, frames: int = NUM_FRAMES,
+                   tiled_decode: bool = False, *, motion: str | None = None) -> dict:
+    if frames < 1 or (frames - 1) % 4:
+        raise ValueError(f"WAN frame count must be positive and satisfy 4n+1, got {frames}")
+    wf = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
 
     # Match by _meta.title rather than node id / prompt text — text content
     # can be edited by the user in a way that fools a content heuristic.
@@ -197,6 +78,11 @@ def build_workflow(animation_name: str, keyframe_image: str) -> dict:
                 neg_text = nid
         elif ct == "KSamplerAdvanced":
             sampler_nodes_list.append(nid)
+        elif ct == "VAEDecode" and tiled_decode:
+            node["class_type"] = "VAEDecodeTiled"
+            node["inputs"].update(tile_size=256, overlap=64, temporal_size=16, temporal_overlap=4)
+        elif ct == "CreateVideo":
+            node["inputs"]["fps"] = FPS
         elif ct == "SaveVideo":
             save_video = nid
         elif ct == "WanImageToVideo":
@@ -216,39 +102,47 @@ def build_workflow(animation_name: str, keyframe_image: str) -> dict:
         )
 
     wf[load_image]["inputs"]["image"] = keyframe_image
-    wf[pos_text]["inputs"]["text"] = POS_PROMPT
-    wf[neg_text]["inputs"]["text"] = NEG_PROMPT
+    positive, negative = (POS_PROMPT, NEG_PROMPT) if motion is None else motion_prompts(motion)
+    wf[pos_text]["inputs"]["text"] = positive
+    wf[neg_text]["inputs"]["text"] = negative
     for nid in sampler_nodes_list:
         wf[nid]["inputs"]["noise_seed"] = SEED
-    wf[cond_node]["inputs"]["length"] = NUM_FRAMES
+    wf[cond_node]["inputs"]["length"] = frames
     wf[save_video]["inputs"]["filename_prefix"] = (
         f"character_pipeline/base_animations/{animation_name}/{animation_name}"
     )
     return wf
 
 
-def main() -> int:
-    animation_name = resolve_latest_animation_name(ANIMATION_NAME_BASE)
-    src_keyframe = latest_posed_keyframe(animation_name)
-    staged_name = f"keyframe_{animation_name}.png"
-    staged_path = INPUT_DIR / staged_name
-    shutil.copy2(src_keyframe, staged_path)
+def run(*, comfyui_root: Path = client.DEFAULT_ROOT, comfy_url: str = client.DEFAULT_URL,
+        animation_name: str | None = None, source_image: Path | None = None,
+        frames: int = NUM_FRAMES, tiled_decode: bool = False, motion: str | None = None) -> Path:
+    """Submit W2 and return the MP4 reported by this job's SaveVideo node."""
+    root = Path(comfyui_root).expanduser().resolve()
+    base = motion if motion is not None else ANIMATION_NAME_BASE
+    name = client.resolve_animation(root, animation_name, base, source_image is not None)
+    if source_image is None:
+        poses = root / "output" / client.ANIMATIONS / name / "poses"
+        source_image = max(poses.glob(f"posed_{name}*.png"), key=lambda p: p.stat().st_mtime_ns, default=None)
+        if source_image is None:
+            raise FileNotFoundError(f"No W1 keyframe in {poses}. Use --source-image or run W1 first.")
+    staged = client.stage_input(Path(source_image).expanduser(), root / "input")
+    workflow = build_workflow(name, staged, frames, tiled_decode, motion=motion)
+    print(f"[W2] {name} | keyframe={source_image} | frames={frames} | tiled decode={tiled_decode}", flush=True)
+    history = client.submit_and_wait(workflow, comfy_url, timeout_s=1800)
+    result = client.saved_file(history, workflow, "SaveVideo", root / "output", ".mp4")
+    print(f"  saved -> {result}")
+    return result
 
-    print(
-        f"[W2] {animation_name} | keyframe={src_keyframe.name} -> {staged_name} | "
-        f"seed={SEED} | frames={NUM_FRAMES} | fps={FPS}"
-    )
-    wf = build_workflow(animation_name, staged_name)
-    pid = post_prompt(wf)
-    print(f"  enqueued: {pid}")
-    history = wait_for(pid)
-    saved = output_files(history)
-    if not saved:
-        raise RuntimeError("no output produced")
-    for p in saved:
-        print(f"  saved -> {p}")
-    return 0
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    client.add_run_arguments(parser, NUM_FRAMES)
+    parser.add_argument("--source-image", type=Path, help="Image to use in place of a W1 output")
+    parser.add_argument("--motion", choices=MOTIONS, help="Motion preset and default animation name")
+    parser.add_argument("--tiled-decode", action="store_true", help="Use spatial and temporal VAE tiles")
+    run(**vars(parser.parse_args()))
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

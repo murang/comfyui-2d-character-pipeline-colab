@@ -91,19 +91,33 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 
    That MCP exposes `enqueue_workflow`, `get_job_status`, `get_history`, `modify_workflow`, `start_comfyui` / `stop_comfyui`, `clear_vram`, `download_model`, and ~30 other tools that map directly to the operations these drivers perform. **Use the same MCP we use** — different ComfyUI MCPs expose different tool surfaces, and the prompt examples in [`docs/harness-integration.md`](docs/harness-integration.md) assume artokun's tool names.
 
+## Google Colab · A100 / G4 / L4
+
+在本机终端等待可用 GPU 并接收桌面通知，见 [macOS 和 Windows/WSL 使用说明](docs/colab-gpu-watch.md)。
+
+在 Colab 中上传 [角色动作 Notebook](colab/character_animation.ipynb)，在运行时设置中优先选择 A100，然后按顺序执行。第 1 格选「本地 ZIP」，上传配套的 `character-pipeline-colab-actions.zip`。将改动推送到 fork 后，也可以选择「GitHub」并填写对应分支。
+
+第 2 格默认用[原创绿衣精灵参考图](samples/inputs/forest_scout.png)生成「疾跑急停」和「起跳落地」。也可以勾选「待机呼吸」「闪避翻滚」「转身旋跳」「挥手鞠躬」。每段独立使用同一张参考图。换角色时，勾选 `UPLOAD_REFERENCE` 从电脑选图，或在 `IMAGE_PATH` 输入已挂载的 Drive 路径。
+
+Notebook 会检测实际 GPU 和可用显存。A100 和 G4（NVIDIA RTX PRO 6000 Blackwell Server Edition）在可用显存达到 32 GiB 时使用标准解码，低于该值时采用低显存模式和分块解码。L4 始终采用分块解码。三种 GPU 共用约 24.22 GiB 的 W2 权重。每项动作默认输出 33 帧 MP4 和 4224×128 的彩色透明 PNG。也可用 17 帧试跑，或用 49 帧容纳较长的动作。
+
+默认开启 `CACHE_MODELS_ON_DRIVE`，首次按需把 WAN 和 BiRefNet 下载到 `我的云端硬盘/CharacterPipeline/models/`，完整一套约占 27 GB。新会话会从 Drive 复制模型到本地磁盘进行推理；若旧版已建 `CharacterPipeline/wan-models/`，WAN 会继续使用该目录。
+
+视频和图集默认保存到 `CharacterPipeline/runs/`。W2 先保存视频，再执行 W3。换卡或中断后，将已保存的 MP4 路径填入 `RESUME_MP4`，即可跳过 WAN，只用 BiRefNet 导出图集。
+
 ## Quick start
 
 1. **Install** ComfyUI, ComfyUI MCP, the custom nodes, and the models per the prerequisites above.
 
-2. **Drop a character image** into ComfyUI's `input/` folder as `source_<animation>.png`. A working sample is at [`samples/inputs/source_idle_breathing.png`](samples/inputs/source_idle_breathing.png) — copy that to `<ComfyUI>/input/` to validate your install end-to-end.
+2. **Choose a character image.** The example below uses the included [idle reference](samples/inputs/source_idle_breathing.png). W2 stages the file in ComfyUI's input folder.
 
-3. **Launch ComfyUI** (`python main.py --reserve-vram 1`).
+3. **Launch ComfyUI** (`python main.py --port 8000 --reserve-vram 1`). The local drivers default to `F:/ComfyUI` and port 8000. W2 and W3 accept `--comfyui-root` and `--comfy-url` for other installations.
 
 4. **Run W2 → W3** for a base animation, then **W4 → W5** for each cosmetic layer:
 
    ```bash
-   python drivers/run_w2_video_gen.py        # produces base.mp4
-   python drivers/run_w3_spritesheet.py      # produces base sprite sheet
+   python drivers/run_w2_video_gen.py --source-image samples/inputs/source_idle_breathing.png --animation-name idle_breathing
+   python drivers/run_w3_spritesheet.py --animation-name idle_breathing
 
    python drivers/run_w4_cosmetic_inpaint.py # produces cosmetic.mp4
    python drivers/run_w5_cosmetic_spritesheet.py  # produces cosmetic sprite sheet
@@ -118,7 +132,7 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 | Directory | Contents |
 |---|---|
 | [`workflows/`](workflows/) | One folder per workflow. Each contains the API-format JSON (what ComfyUI's `/prompt` endpoint accepts) plus a short README pointing at the full doc. |
-| [`drivers/`](drivers/) | Python scripts that drive the workflows: edit knobs at the top, run the script, it POSTs the workflow to `http://127.0.0.1:8000/prompt` and waits for completion. Single-file, no dependencies beyond the standard library. |
+| [`drivers/`](drivers/) | Python workflow drivers. W2 and W3 share a standard-library client and accept source paths, frame counts and server settings on the command line. |
 | [`custom_nodes/comfyui_vram_helpers/`](custom_nodes/comfyui_vram_helpers/) | Two ComfyUI nodes (`VRAMUnloadModel`, `VRAMUnloadClip`) for targeted VRAM eviction in multi-stage workflows. Drop into `ComfyUI/custom_nodes/`. |
 | [`docs/`](docs/) | Pipeline overview, per-workflow design docs, model and custom-node install guides, harness-integration guide. |
 | [`samples/`](samples/) | Working seed input + the full sprite-sheet output the pipeline produced — useful for sanity-checking your install. |

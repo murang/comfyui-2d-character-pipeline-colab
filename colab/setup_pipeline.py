@@ -1,0 +1,192 @@
+"""Install the W2/W3 runtime and manage its loopback ComfyUI process in Colab."""
+
+import atexit
+import json
+import socket
+import subprocess
+import tempfile
+import time
+import venv
+from importlib import metadata
+from pathlib import Path
+from urllib.request import urlopen
+
+
+PROJECT = Path(__file__).resolve().parents[1]
+COMFY_REV = "dc3f8f314a987d23115ed278693e76cf6e72a5a0"
+GGUF_REV = "6ea2651e7df66d7585f6ffee804b20e92fb38b8a"
+RMBG_REV = "d7402513f23f58db7d56754b02a4f51a148b4941"
+
+
+def _checkout(destination: Path, repository: str, revision: str) -> None:
+    if (destination / ".git").is_dir():
+        head = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=destination, text=True
+        ).strip()
+        if head != revision:
+            raise RuntimeError(
+                f"{destination} is at {head}. Choose a fresh runtime directory for {revision}."
+            )
+        return
+    if destination.exists() and any(destination.iterdir()):
+        raise RuntimeError(f"{destination} is occupied. Choose a fresh runtime directory.")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+        checkout = Path(staging) / "checkout"
+        subprocess.run(["git", "init", "-q", checkout], check=True)
+        url = f"https://github.com/{repository}.git"
+        subprocess.run(["git", "fetch", "-q", "--depth=1", url, revision], cwd=checkout, check=True)
+        subprocess.run(["git", "checkout", "-q", "--detach", "FETCH_HEAD"], cwd=checkout, check=True)
+        checkout.replace(destination)
+
+
+def _link_node(source: Path, destination: Path) -> None:
+    if destination.resolve() == source.resolve():
+        return
+    # A new source ZIP gets its own checkout. Reuse the previous link while
+    # both checkouts provide the same single-file VRAM helper implementation.
+    if destination.is_symlink() and source.name == "comfyui_vram_helpers":
+        installed = destination / "__init__.py"
+        if installed.is_file() and installed.read_bytes() == (source / "__init__.py").read_bytes():
+            return
+    if destination.is_symlink() or destination.exists():
+        raise RuntimeError(f"Custom node path already in use: {destination}")
+    destination.symlink_to(source, target_is_directory=source.is_dir())
+
+
+def _check_inference_packages() -> None:
+    """Run in the server interpreter before downloading the WAN weights."""
+    import av
+    import cv2
+    import gguf
+    import torch
+    from kornia.filters import laplacian
+    from timm.models.layers import DropPath
+    from timm.models.registry import register_model
+    from torchvision.ops import deform_conv2d
+    from transformers import PreTrainedModel, PretrainedConfig
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA is unavailable in the ComfyUI environment.")
+    # BiRefNet actually calls this half-precision torchvision CUDA kernel.
+    # Importing torchvision alone misses incompatible binary builds.
+    image = torch.ones((1, 1, 2, 2), device="cuda", dtype=torch.float16)
+    offsets = image.new_zeros((1, 2, 2, 2))
+    kernel = image.new_ones((1, 1, 1, 1))
+    deform_conv2d(image, offsets, kernel)
+    torch.cuda.synchronize()
+    print(f"ComfyUI dependencies ready on {torch.cuda.get_device_name()}.")
+
+
+def install_pipeline(comfy_root: Path) -> Path:
+    """Install into a Colab runtime directory and return its Python interpreter."""
+    root = Path(comfy_root).resolve()
+    _checkout(root, "Comfy-Org/ComfyUI", COMFY_REV)
+    nodes = root / "custom_nodes"
+    gguf = nodes / "ComfyUI-GGUF"
+    _checkout(gguf, "city96/ComfyUI-GGUF", GGUF_REV)
+    support = root / ".colab-runtime"
+    rmbg = support / "ComfyUI-RMBG"
+    _checkout(rmbg, "1038lab/ComfyUI-RMBG", RMBG_REV)
+    # BiRefNet is a standalone custom node in this revision. Other RMBG
+    # nodes pull in unrelated CUDA extensions and segmentation toolchains.
+    _link_node(rmbg / "py" / "AILab_BiRefNet.py", nodes / "AILab_BiRefNet.py")
+    _link_node(PROJECT / "custom_nodes" / "comfyui_vram_helpers", nodes / "comfyui_vram_helpers")
+
+    env = support / "venv"
+    python = env / "bin" / "python"
+    if not python.exists():
+        # Colab provides pip and its CUDA build of torch in the system site.
+        venv.EnvBuilder(system_site_packages=True, with_pip=False).create(env)
+    constraints = support / "colab-torch.txt"
+    torch_pins = [f"{name}=={metadata.version(name)}" for name in ("torch", "torchvision", "torchaudio")]
+    constraints.write_text("\n".join(torch_pins) + "\n", encoding="utf-8")
+    subprocess.run([
+        python, "-m", "pip", "install", "-c", constraints,
+        "-r", root / "requirements.txt", "-r", gguf / "requirements.txt",
+        # RMBG uses the pre-1.0 hf_hub_download(local_dir_use_symlinks=...)
+        # API. The downloaded BiRefNet model imports timm and torchvision.ops.
+        "huggingface-hub==0.36.0", "transformers==4.57.6", "timm==1.0.21", "opencv-python-headless",
+    ], check=True)
+    subprocess.run(
+        [python, "-c", "from colab.setup_pipeline import _check_inference_packages; _check_inference_packages()"],
+        cwd=PROJECT, check=True,
+    )
+    return python
+
+
+_process = None
+
+
+def stop_server() -> None:
+    """Stop only the ComfyUI child started by this notebook kernel."""
+    global _process
+    if _process is not None and _process.poll() is None:
+        _process.terminate()
+        try:
+            _process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            _process.kill()
+            _process.wait()
+    _process = None
+
+
+atexit.register(stop_server)
+
+
+def _read_json(url: str, timeout: float):
+    with urlopen(url, timeout=timeout) as response:
+        return json.load(response)
+
+
+def _check_nodes(url: str) -> None:
+    available = _read_json(f"{url}/object_info", timeout=90)
+    required = {"ImageStitch", "SaveImage", "VAEDecodeTiled"}
+    for workflow in ("w2-video-gen", "w3-spritesheet"):
+        path = PROJECT / "workflows" / workflow / "workflow_api.json"
+        graph = json.loads(path.read_text(encoding="utf-8"))
+        required.update(node["class_type"] for node in graph.values())
+    missing = sorted(required.difference(available))
+    if missing:
+        raise RuntimeError(f"ComfyUI failed to register these workflow nodes: {', '.join(missing)}")
+    model_type, *details = available["BiRefNetRMBG"]["input"]["required"]["model"]
+    models = model_type if isinstance(model_type, list) else details[0]["options"]
+    if "BiRefNet_toonout" not in models:
+        raise RuntimeError("The registered BiRefNet node lacks the BiRefNet_toonout model.")
+
+
+def start_server(comfy_root: Path, *, extra_args=(), port: int = 8188) -> str:
+    """Start or reuse our server and check the nodes used by W2 and W3."""
+    global _process
+    root = Path(comfy_root).resolve()
+    python = root / ".colab-runtime" / "venv" / "bin" / "python"
+    url = f"http://127.0.0.1:{port}"
+    args = [str(python), "-u", str(root / "main.py"), "--listen", "127.0.0.1", "--port", str(port), *extra_args]
+    if _process is not None and _process.poll() is None:
+        if _process.args == args:
+            _check_nodes(url)
+            return url
+        stop_server()
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            raise RuntimeError(f"Port {port} is in use. Choose a free port for this runtime.")
+
+    log_path = root / ".colab-runtime" / "server.log"
+    with log_path.open("wb") as log:
+        _process = subprocess.Popen(args, cwd=root, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 300
+        while _process.poll() is None and time.monotonic() < deadline:
+            try:
+                _read_json(f"{url}/system_stats", timeout=3)
+            except OSError:
+                time.sleep(1)
+                continue
+            _check_nodes(url)
+            return url
+        raise RuntimeError(f"ComfyUI did not start (exit code {_process.poll()}).")
+    except BaseException:
+        stop_server()
+        print(f"ComfyUI log: {log_path}\n{log_path.read_text(encoding='utf-8', errors='replace')[-4000:]}")
+        raise

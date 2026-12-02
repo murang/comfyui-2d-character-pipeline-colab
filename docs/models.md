@@ -14,7 +14,7 @@ ComfyUI/
     ├── vae/               ← VAEs
     ├── loras/             ← LoRAs
     ├── controlnet/        ← ControlNet weights
-    ├── BiRefNet/          ← BiRefNet (auto-downloaded by ComfyUI-RMBG on first use)
+    ├── RMBG/BiRefNet/     ← BiRefNet (auto-downloaded by ComfyUI-RMBG on first use)
     └── sams/              ← SAM3 (auto-downloaded by ComfyUI-RMBG on first use)
 ```
 
@@ -41,14 +41,14 @@ Links go directly to the file — click to download or copy the URL into `huggin
 |---|---|---|---|
 | `wan2.2_i2v_high_noise_lightx2v_Q5_K_M.gguf` | `unet/` | ~10 GB | [download](https://huggingface.co/jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF/resolve/main/high_noise/wan2.2_i2v_A14b_high_noise_lightx2v_4step-Q5_K_M.gguf) |
 | `wan2.2_i2v_low_noise_lightx2v_Q5_K_M.gguf` | `unet/` | ~10 GB | [download](https://huggingface.co/jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF/resolve/main/low_noise/wan2.2_i2v_A14b_low_noise_lightx2v_4step-Q5_K_M.gguf) |
-| `umt5-xxl-encoder-Q5_K_M.gguf` | `clip/` | ~5 GB | [download](https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q5_K_M.gguf) |
-| `wan_2.1_vae.safetensors` | `vae/` | ~250 MB | [download](https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors) |
+| `umt5-xxl-encoder-Q5_K_M.gguf` | `clip/` | ~4 GB | [download](https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q5_K_M.gguf) |
+| `wan_2.1_vae.safetensors` | `vae/` | ~250 MB | [download](https://huggingface.co/Comfy-Org/Wan-2.1/resolve/main/split_files/vae/wan_2.1_vae.safetensors) |
 
 ### W3 — Sprite Sheet
 
 | File | Folder | Size | Source |
 |---|---|---|---|
-| `BiRefNet_toonout` | `BiRefNet/` (auto) | ~1 GB | Auto-downloaded by `ComfyUI-RMBG` on first run |
+| `BiRefNet_toonout` and its configuration and Python files | `RMBG/BiRefNet/` | ~0.9 GB | The Colab notebook prepares these files at export time and caches them on Drive by default. The standalone RMBG node can also download them on first use. |
 
 ### W4 — Cosmetic Inpaint (~11 GB extra; reuses W2's encoder and VAE)
 
@@ -73,6 +73,7 @@ The repo ships a download script that handles all renaming and correct placement
 ```bash
 python drivers/download_models.py --comfyui-root /path/to/ComfyUI --all
 python drivers/download_models.py --comfyui-root /path/to/ComfyUI --w2   # video gen only
+python drivers/download_models.py --comfyui-root /path/to/ComfyUI --w3   # sprite export only
 python drivers/download_models.py --comfyui-root /path/to/ComfyUI --w1   # pose edit only
 python drivers/download_models.py --comfyui-root /path/to/ComfyUI --w4   # cosmetic inpaint only
 

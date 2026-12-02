@@ -29,7 +29,20 @@ This workflow takes a **single** keyframe and lets WAN invent the full motion, r
 
 **Workflow file:** `F:/ComfyUI/user/default/workflows/w2-video-gen/workflow_api.json`.
 
-**Driver:** `F:/ComfyUI/user/run_w2_video_gen.py` — edit `ANIMATION_NAME`, `KEYFRAME_IMAGE`, `SEED`, `NUM_FRAMES`, `POS_PROMPT`, `NEG_PROMPT` at the top, then run with `F:/ComfyUI/.venv/Scripts/python.exe F:/ComfyUI/user/run_w2_video_gen.py`.
+Run the [W2 driver](../drivers/run_w2_video_gen.py) from this repository. Pass `--source-image <path>` to animate a reference directly, or omit it to use a W1 keyframe. Use `--help` for the server, directory and tiled VAE options.
+
+### Selecting a motion
+
+`--motion` selects the action prompt. Available presets are `idle_breathing`, `sprint_stop`, `jump_land`, `dodge_roll`, `spin_jump` and `wave_bow`. Each describes the action in sequence and asks Wan to preserve the reference character’s appearance in a fixed, full-body shot.
+
+Run the following example from the repository root with ComfyUI listening on port 8188 in Colab.
+
+```bash
+python drivers/run_w2_video_gen.py --comfyui-root /content/ComfyUI --comfy-url http://127.0.0.1:8188 \
+  --source-image samples/inputs/forest_scout.png --motion dodge_roll --animation-name hero_roll --frames 49
+```
+
+This requests a 49-frame roll and writes the MP4 under `output/character_pipeline/base_animations/hero_roll/`. Use `--animation-name` to choose a directory for the take. When omitted, an explicit source image uses the motion key as the directory name. Omitting `--motion` keeps the original faceless-character idle prompts, including when a custom animation name is supplied.
 
 ### Node graph
 
@@ -116,17 +129,18 @@ Peak ~18 GB on a 24 GB card, with enough headroom for the OS. The two-stage evic
 
 ## Configuration knobs
 
-Edit at the top of `run_w2_video_gen.py`:
+The CLI accepts the input, animation name and frame count. The driver defines the sampling defaults.
 
 | Knob | Default | Effect |
 |---|---|---|
-| `ANIMATION_NAME` | `"idle_breathing"` | Used in input filename lookup and output directory. |
-| `KEYFRAME_IMAGE` | `"keyframe_idle_breathing.png"` | Filename in `F:/ComfyUI/input/`. |
-| `SEED` | `12345` | Applied to both sampler stages. Re-roll if the motion has ghost limbs or jitter. |
+| `--motion` | Original idle prompts | Selects the movement and its appearance-preserving prompts. |
+| `--animation-name` | Motion key, or `idle_breathing` when no preset is selected | Names the output directory. With a W1 keyframe and no explicit directory name, the driver follows the latest version for that base name. |
+| `--source-image` | Latest W1 keyframe | Path to a character image to stage as the first frame. |
+| `SEED` | `92003` | Applied to both sampler stages. Re-roll if the motion has ghost limbs or jitter. |
 | `NUM_FRAMES` | `33` | Must satisfy `4n + 1`. Propagate into Workflow 3 so the sprite sheet cell count matches. |
 | `FPS` | `16` | `CreateVideo` frame rate. |
-| `POS_PROMPT` | (see file) | Describes the motion explicitly ("breathing gently, chest rising and falling…"). Must agree with the keyframe — if the keyframe is standing and the prompt says "running", WAN produces nonsense. |
-| `NEG_PROMPT` | (see file) | Prohibits facial features, clothing, ground shadow, jitter, warping — copied from the recommended faceless default for keyframe generation. |
+| `POS_PROMPT` | Original idle prompt | Used when `--motion` is omitted. |
+| `NEG_PROMPT` | Original faceless-character prompt | Used when `--motion` is omitted. Explicit presets use a negative prompt for identity changes, visual artifacts and unwanted camera motion. |
 
 ## Wall-time expectations
 
