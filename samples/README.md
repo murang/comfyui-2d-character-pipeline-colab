@@ -7,7 +7,9 @@ End-to-end output from the pipeline as it has shipped, plus the base character i
 
 ## `inputs/`
 
-在[角色动作 Colab](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb) 第 1 格，从电脑同时选中一张参考图和一份提示词文件。可先下载下表中的精灵图和 `wave.txt` 试跑，再换成自己的角色和动作。提示词文件请用 UTF-8 保存。
+生成新视频需要一张角色全身图（PNG、JPG、JPEG 或 WebP）和 UTF-8 提示词文件（一个或多个 TXT，或一个 JSON）。试跑时可下载下表中的精灵图和 `wave.txt`，在[角色动作 Colab](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb) 第 1 格一起上传。
+
+文件在不同文件夹时，可以先上传 `wave.txt`，第 2 格会提示补传参考图。也可以先传图，再补传提示词。取消补传后，直接重跑第 2 格即可。示例图不会自动加载。
 
 | File | Purpose |
 |---|---|

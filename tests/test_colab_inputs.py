@@ -3,7 +3,7 @@ import unittest
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from colab.inputs import prepare_inputs
 from drivers.motion_presets import DEFAULT_NEGATIVE, motion_prompts
@@ -33,6 +33,22 @@ class ColabInputsTest(unittest.TestCase):
         image = Image.new("RGBA", (200, 100), "red")
         image.paste((0, 0, 0, 0), (0, 0, 100, 100))
         self.ref = {"角色.PNG": encode_image(image)}
+
+    def test_colab_completes_split_uploads_once_and_reuses_both_files(self):
+        text = {"jump.txt": b"Jump."}
+        config = {"actions.json": manifest({"name": "jump", "prompt": "Jump."})}
+        for index, (first, extra) in enumerate(((text, self.ref), (self.ref, config))):
+            colab = Mock()
+            colab.files.upload.return_value = extra
+            with self.subTest(first=list(first)), patch.dict("sys.modules", {"google.colab": colab}):
+                uploads = first.copy()
+                actions = prepare_inputs(uploads, self.run_dir / f"first-{index}")
+                self.assertEqual([(a.name, a.prompt) for a in actions], [("jump", "Jump.")])
+                self.assertEqual(uploads, {**first, **extra})
+                colab.files.upload.assert_called_once()
+                colab.files.upload.reset_mock()
+                self.assertEqual(prepare_inputs(uploads, self.run_dir / f"retry-{index}"), actions)
+                colab.files.upload.assert_not_called()
 
     def test_text_files_preserve_multiline_prompts_and_prepare_white_padded_rgb(self):
         prompt = "举起右手。\n保持镜头不动。"
@@ -76,6 +92,22 @@ class ColabInputsTest(unittest.TestCase):
 
 
 class UploadValidationTest(unittest.TestCase):
+    def test_colab_cancel_or_invalid_supplement_preserves_first_upload(self):
+        first = {"jump.txt": b"Jump."}
+        colab = Mock()
+        with TemporaryDirectory() as folder, patch.dict("sys.modules", {"google.colab": colab}):
+            run_dir = Path(folder) / "run"
+            for extra in ({}, {"other.txt": b"Run."}, {"a.png": b"a", "b.jpg": b"b"}):
+                with self.subTest(extra=list(extra)):
+                    uploads = first.copy()
+                    colab.files.upload.side_effect = [extra]
+                    with self.assertRaises(ValueError):
+                        prepare_inputs(uploads, run_dir)
+                    self.assertEqual(uploads, first)
+                    self.assertFalse(run_dir.exists())
+                    colab.files.upload.assert_called_once()
+                    colab.files.upload.reset_mock()
+
     def test_invalid_uploads_fail_before_decoding_images_or_creating_output(self):
         ref = {"hero.png": b""}
         text = {"move.txt": b"Run."}

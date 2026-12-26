@@ -2,6 +2,8 @@
 
 import json
 import re
+import sys
+import tempfile
 from dataclasses import asdict, dataclass
 from io import BytesIO
 from pathlib import Path
@@ -78,8 +80,7 @@ def _first_frame(data: bytes):
     return frame
 
 
-def prepare_inputs(uploads: Mapping[str, bytes], run_dir: Path) -> list[Action]:
-    """Validate all inputs before creating the run. Never use upload paths for writes."""
+def _split_uploads(uploads: Mapping[str, bytes]):
     images, prompts = [], []
     for filename, data in uploads.items():
         path = Path(filename)
@@ -90,10 +91,40 @@ def prepare_inputs(uploads: Mapping[str, bytes], run_dir: Path) -> list[Action]:
             prompts.append((path, data))
         else:
             raise ValueError(f"不支持 {path.name}，请只选择参考图和 TXT 或 JSON 提示词。")
-    if len(images) != 1 or not prompts:
-        raise ValueError("请同时选择一张参考图和至少一个提示词文件。")
+    if len(images) > 1:
+        raise ValueError("一次只能使用一张角色参考图，请重新选择。")
     if len(prompts) > 1 and any(path.suffix.lower() == ".json" for path, _ in prompts):
         raise ValueError("请选择一个 JSON 或一至多个 TXT，不能混用。")
+    return images, prompts
+
+
+def _upload_missing(*, need_image: bool) -> dict[str, bytes]:
+    missing = "一张角色参考图（PNG、JPG、JPEG 或 WebP）" if need_image else "提示词文件（一个或多个 TXT，或一个 JSON）"
+    if "google.colab" not in sys.modules:
+        raise ValueError(f"还缺少{missing}。")
+
+    from contextlib import chdir
+    from google.colab import files
+
+    print(f"已保留第 1 格上传的文件。请在下方补选{missing}。", flush=True)
+    with tempfile.TemporaryDirectory() as incoming, chdir(incoming):
+        extra = files.upload()
+    if not extra:
+        raise ValueError(f"已取消补传。第 1 格的文件仍在，请重跑第 2 格补选{missing}。")
+    return extra
+
+
+def prepare_inputs(uploads: dict[str, bytes], run_dir: Path) -> list[Action]:
+    """In Colab, ask for missing files and retain valid additions for cell reruns."""
+    if not uploads:
+        raise ValueError("请先在第 1 格上传参考图或提示词。")
+    images, prompts = _split_uploads(uploads)
+    extra = {}
+    if not prompts:
+        extra = _upload_missing(need_image=False)
+        other_images, prompts = _split_uploads(extra)
+        if other_images:
+            raise ValueError("已有参考图，请重跑第 2 格，只补传 TXT 或 JSON 提示词。")
 
     actions = [action for path, data in prompts for action in _read_prompts(path, data)]
     seen = set()
@@ -102,7 +133,13 @@ def prepare_inputs(uploads: Mapping[str, bytes], run_dir: Path) -> list[Action]:
             raise ValueError(f"动作名重复，请修改 {action.name}。")
         seen.add(action.name.casefold())
 
+    if not images:
+        extra = _upload_missing(need_image=True)
+        images, other_prompts = _split_uploads(extra)
+        if other_prompts:
+            raise ValueError("已有提示词，请重跑第 2 格，只补传一张角色参考图。")
     frame = _first_frame(images[0])
+    uploads.update(extra)
     run_dir.mkdir(parents=True)
     frame.save(run_dir / "reference.png")
     manifest = {"actions": [asdict(action) for action in actions]}

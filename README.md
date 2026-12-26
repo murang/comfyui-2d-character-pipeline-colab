@@ -97,8 +97,10 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 
 [在 Colab 打开角色动作工作台](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb)，在「运行时 → 更改运行时类型」选择 A100、G4 或 L4。无需在本机安装 ComfyUI、上传源码包或连接 Google Drive。
 
-1. **上传素材**。在第 1 格同时选择一张 PNG、JPEG 或 WebP 角色全身图和提示词文件。首次试跑可先把[精灵参考图](samples/inputs/forest_scout.png)和[挥手提示词](samples/inputs/wave.txt)保存到同一文件夹。
-2. **检查首帧和动作**。第 2 格从 GitHub 拉取 `main` 分支，显示提交号，检查 GPU，按比例缩放图片并居中补白。核对预览和每个动作的提示词。默认 33 帧，可选 17 帧试跑或 49 帧长动作。
+生成新视频需要一张角色全身图（PNG、JPG、JPEG 或 WebP）和提示词文件（一个或多个 TXT，或一个 JSON）。首次试跑可下载[精灵参考图](samples/inputs/forest_scout.png)和[挥手提示词](samples/inputs/wave.txt)。示例图也需要手动上传。
+
+1. **上传素材**。第 1 格可以一次选齐，也可以先选提示词或参考图，文件可放在不同文件夹。
+2. **补齐素材，检查首帧和动作**。第 2 格从 GitHub 拉取 `main` 分支，显示提交号并检查 GPU。如果先传了 `jump.txt`，本格会自动打开选择窗口，只需补传参考图。如果先传了图片，就只补传提示词。取消补传后可直接重跑第 2 格，第 1 格的文件会保留。核对居中补白的首帧和每个动作的提示词。默认 33 帧，可选 17 帧试跑或 49 帧长动作。
 3. **准备模型**。第 3 格安装 ComfyUI 和节点，并准备 WAN 权重。L4 或可用显存低于 32 GiB 时自动分块解码。
 4. **生成视频**。第 4 格用同一张首帧和各自的提示词分别生成 512×512、16 fps 的 MP4。重跑本格会跳过已经完成的动作。
 5. **导出图集**。第 5 格用 BiRefNet 去背景，生成每帧 128×128 的横排透明 PNG，并默认下载结果 ZIP。取消勾选 `COLOR` 可导出灰度版。
