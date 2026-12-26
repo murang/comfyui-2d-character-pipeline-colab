@@ -7,10 +7,14 @@ End-to-end output from the pipeline as it has shipped, plus the base character i
 
 ## `inputs/`
 
+在[角色动作 Colab](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb) 第 1 格，从电脑同时选中一张参考图和一份提示词文件。可先下载下表中的精灵图和 `wave.txt` 试跑，再换成自己的角色和动作。提示词文件请用 UTF-8 保存。
+
 | File | Purpose |
 |---|---|
 | `source_idle_breathing.png` | The base character image used to seed every base animation in this sample set. Faceless on purpose — the runtime layers facial features and cosmetics on top. |
-| [`forest_scout.png`](inputs/forest_scout.png) | Original full-body forest scout, generated with the built-in imagegen tool as the Colab notebook's default reference for all six motion presets. |
+| [`forest_scout.png`](inputs/forest_scout.png) | 可选的全身参考图，展示原创绿衣精灵探路员。 |
+| [`wave.txt`](inputs/wave.txt) | 单个动作。整份文件是挥手动作的正向提示词。 |
+| [`actions.json`](inputs/actions.json) | 同一角色分别完成疾跑急停和起跳落地。每个动作有独立的 `name` 和 `prompt`。第一项自定义 `negative_prompt`，第二项沿用默认反向提示词。 |
 
 <details>
 <summary>绿衣精灵参考图的生成提示词</summary>
@@ -19,7 +23,7 @@ End-to-end output from the pipeline as it has shipped, plus the base character i
 
 </details>
 
-The [jump timing preview](previews/forest_scout_jump.gif) uses five poses drawn by imagegen from the forest scout reference. The GIF places and times the poses along a jump arc. The notebook separately runs Wan to generate its own video from the standing reference.
+The [jump timing preview](previews/forest_scout_jump.gif) uses five poses drawn by imagegen from the forest scout reference. The GIF places and times the poses along a jump arc. The notebook runs Wan to generate a new video for each action using your uploaded reference and prompts.
 
 <details>
 <summary>起跳落地分镜的生成提示词</summary>

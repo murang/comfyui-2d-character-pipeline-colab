@@ -52,7 +52,7 @@ _REFERENCE = (
     "visible with room for the movement. Fixed camera, constant scale, plain "
     "background and consistent lighting throughout."
 )
-_NEGATIVE = (
+DEFAULT_NEGATIVE = (
     "identity change, costume change, palette shift, added props, extra characters, "
     "duplicate body, extra limbs, detached limbs, ghost trails, foot sliding, "
     "camera movement, zoom, cuts, clipped feet, cropped head, flicker, text, watermark"
@@ -63,4 +63,4 @@ def motion_prompts(key: str) -> tuple[str, str]:
     if key not in _ACTIONS:
         raise ValueError(f"Unknown motion {key!r}. Choose one of: {', '.join(MOTIONS)}")
     _, action = _ACTIONS[key]
-    return f"{action} {_REFERENCE}", _NEGATIVE
+    return f"{action} {_REFERENCE}", DEFAULT_NEGATIVE

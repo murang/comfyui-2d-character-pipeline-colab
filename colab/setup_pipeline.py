@@ -44,7 +44,7 @@ def _checkout(destination: Path, repository: str, revision: str) -> None:
 def _link_node(source: Path, destination: Path) -> None:
     if destination.resolve() == source.resolve():
         return
-    # A new source ZIP gets its own checkout. Reuse the previous link while
+    # A new Git revision gets its own checkout. Reuse the previous link while
     # both checkouts provide the same single-file VRAM helper implementation.
     if destination.is_symlink() and source.name == "comfyui_vram_helpers":
         installed = destination / "__init__.py"

@@ -42,7 +42,23 @@ python drivers/run_w2_video_gen.py --comfyui-root /content/ComfyUI --comfy-url h
   --source-image samples/inputs/forest_scout.png --motion dodge_roll --animation-name hero_roll --frames 49
 ```
 
-This requests a 49-frame roll and writes the MP4 under `output/character_pipeline/base_animations/hero_roll/`. Use `--animation-name` to choose a directory for the take. When omitted, an explicit source image uses the motion key as the directory name. Omitting `--motion` keeps the original faceless-character idle prompts, including when a custom animation name is supplied.
+This requests a 49-frame roll and writes the MP4 under `output/character_pipeline/base_animations/hero_roll/`. Use `--animation-name` to choose a directory for the take. With an explicit source image the directory defaults to the motion key, or `idle_breathing` if no preset is selected.
+
+### Writing a custom prompt
+
+In [Colab](../colab/character_animation.ipynb), upload a reference image together with a [plain text prompt](../samples/inputs/wave.txt) or a [JSON file with multiple actions](../samples/inputs/actions.json). Each action starts from the same image. Include any framing and appearance instructions in the prompt itself.
+
+On the command line, pass the prompt text directly. For example, in Bash you can read the text from the sample file.
+
+```bash
+python drivers/run_w2_video_gen.py --comfyui-root /content/ComfyUI --comfy-url http://127.0.0.1:8188 \
+  --source-image samples/inputs/forest_scout.png --animation-name wave \
+  --positive-prompt "$(cat samples/inputs/wave.txt)" --negative-prompt "extra arms, camera shake, flicker"
+```
+
+Use `--positive-prompt` on its own to keep the default exclusions for identity changes, visual artifacts and camera movement. Set `--negative-prompt ""` to clear them. Custom prompts and `--motion` are mutually exclusive. If you omit both the preset and the custom prompts, W2 uses the original faceless-character idle prompts, regardless of the animation name.
+
+Put essential instructions in the positive prompt. The driver supplies both text inputs, but both W2 samplers use CFG 1 by default. At that scale [ComfyUI normally skips negative conditioning](https://github.com/Comfy-Org/ComfyUI/blob/dc3f8f314a987d23115ed278693e76cf6e72a5a0/comfy/samplers.py#L551-L567).
 
 ### Node graph
 
@@ -133,14 +149,16 @@ The CLI accepts the input, animation name and frame count. The driver defines th
 
 | Knob | Default | Effect |
 |---|---|---|
-| `--motion` | Original idle prompts | Selects the movement and its appearance-preserving prompts. |
+| `--motion` | Unset | Selects a motion preset with appearance-preserving prompts. |
+| `--positive-prompt` | Unset | Supplies a complete, nonempty description of the motion and shot. |
+| `--negative-prompt` | `DEFAULT_NEGATIVE` for custom prompts | Overrides the exclusions for `--positive-prompt`. Requires a custom positive prompt. |
 | `--animation-name` | Motion key, or `idle_breathing` when no preset is selected | Names the output directory. With a W1 keyframe and no explicit directory name, the driver follows the latest version for that base name. |
 | `--source-image` | Latest W1 keyframe | Path to a character image to stage as the first frame. |
 | `SEED` | `92003` | Applied to both sampler stages. Re-roll if the motion has ghost limbs or jitter. |
 | `NUM_FRAMES` | `33` | Must satisfy `4n + 1`. Propagate into Workflow 3 so the sprite sheet cell count matches. |
 | `FPS` | `16` | `CreateVideo` frame rate. |
-| `POS_PROMPT` | Original idle prompt | Used when `--motion` is omitted. |
-| `NEG_PROMPT` | Original faceless-character prompt | Used when `--motion` is omitted. Explicit presets use a negative prompt for identity changes, visual artifacts and unwanted camera motion. |
+| `POS_PROMPT` | Original idle prompt | Used when neither a preset nor custom prompts are supplied. |
+| `NEG_PROMPT` | Original faceless-character prompt | Used alongside `POS_PROMPT`. |
 
 ## Wall-time expectations
 

@@ -1,5 +1,7 @@
 # ComfyUI 2D Character Animation Pipeline
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb)　[从本地参考图和提示词开始](#google-colab--a100--g4--l4)
+
 A set of ComfyUI workflows that turn a **single character image** into a full library of layered 2D animation sprite sheets — base motion plus separately-tintable cosmetic layers (hair, eyes, clothing, …) — pixel-aligned for runtime composition.
 
 Designed for **24 GB VRAM** (e.g. RTX 3090). All workflows are tuned to peak at ~22.5 GB so the OS / browser / display compositor have headroom.
@@ -93,17 +95,42 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 
 ## Google Colab · A100 / G4 / L4
 
+[在 Colab 打开角色动作工作台](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb)，在「运行时 → 更改运行时类型」选择 A100、G4 或 L4。无需在本机安装 ComfyUI、上传源码包或连接 Google Drive。
+
+1. **上传素材**。在第 1 格同时选择一张 PNG、JPEG 或 WebP 角色全身图和提示词文件。首次试跑可先把[精灵参考图](samples/inputs/forest_scout.png)和[挥手提示词](samples/inputs/wave.txt)保存到同一文件夹。
+2. **检查首帧和动作**。第 2 格从 GitHub 拉取 `main` 分支，显示提交号，检查 GPU，按比例缩放图片并居中补白。核对预览和每个动作的提示词。默认 33 帧，可选 17 帧试跑或 49 帧长动作。
+3. **准备模型**。第 3 格安装 ComfyUI 和节点，并准备 WAN 权重。L4 或可用显存低于 32 GiB 时自动分块解码。
+4. **生成视频**。第 4 格用同一张首帧和各自的提示词分别生成 512×512、16 fps 的 MP4。重跑本格会跳过已经完成的动作。
+5. **导出图集**。第 5 格用 BiRefNet 去背景，生成每帧 128×128 的横排透明 PNG，并默认下载结果 ZIP。取消勾选 `COLOR` 可导出灰度版。
+
+### 如何写提示词
+
+**TXT** 使用 UTF-8 编码。一个文件对应一个动作，可以多行，也可以同时上传多个 TXT。文件名去掉扩展名后用作动作名，空格等特殊字符会替换为下划线。模型直接使用文件中的正向提示词，建议写明动作顺序、镜头和要保留的角色特征。
+
+**JSON** 适合批量动作和自定义反向提示词。上传[一个 JSON](samples/inputs/actions.json)和一张参考图即可。每个动作使用唯一的 `name`，可含中文、字母、数字、下划线和短横线，最长 64 个字符。
+
+```json
+{
+  "actions": [
+    {"name": "挥手", "prompt": "角色向镜头挥手两次，放下手臂。固定全身镜头，服饰与配色保持不变。", "negative_prompt": "镜头移动，手指变形，闪烁"},
+    {"name": "跳跃", "prompt": "角色屈膝，双脚同时跳起，落地后站稳。镜头固定，头脚始终在画面内。"}
+  ]
+}
+```
+
+请把关键要求写在 `prompt` 中。省略 `negative_prompt` 会沿用通用反向提示词，填 `""` 可清空。反向提示词会保存并传给工作流，但 W2 默认使用 CFG 1，[ComfyUI 采样器](https://github.com/Comfy-Org/ComfyUI/blob/dc3f8f314a987d23115ed278693e76cf6e72a5a0/comfy/samplers.py#L551-L567)通常会跳过反向分支。
+
+在 `actions` 中写 `{"motion": "jump_land"}` 可以使用[内置动作预设](drivers/motion_presets.py)。自定义动作和预设可以放在同一份清单里。
+
+### 保存与恢复
+
+上传和生成的文件都在 Git 仓库之外。默认保存到 `/content/CharacterPipeline/runs/<批次>/`，释放运行时后临时文件会丢失。下载包内的 `reference.png` 和 `prompts.json` 可以一起重新上传，复用本批次的首帧和完整提示词。
+
+- `SAVE_TO_DRIVE` 将结果持续保存到 `我的云端硬盘/CharacterPipeline/runs/`，同时关闭自动下载。
+- `CACHE_MODELS_ON_DRIVE` 将 WAN 和 BiRefNet 缓存到相邻的 `models/` 目录，约需 27 GB。已有的 `wan-models/` 缓存仍可复用。
+- 第 1 格填写 `RESUME_MP4` 指向 Colab 或 Drive 上的已有 MP4，可跳过素材上传、WAN 下载和视频生成，直接导出图集。
+
 在本机终端等待可用 GPU 并接收桌面通知，见 [macOS 和 Windows/WSL 使用说明](docs/colab-gpu-watch.md)。
-
-在 Colab 中上传 [角色动作 Notebook](colab/character_animation.ipynb)，在运行时设置中优先选择 A100，然后按顺序执行。第 1 格选「本地 ZIP」，上传配套的 `character-pipeline-colab-actions.zip`。将改动推送到 fork 后，也可以选择「GitHub」并填写对应分支。
-
-第 2 格默认用[原创绿衣精灵参考图](samples/inputs/forest_scout.png)生成「疾跑急停」和「起跳落地」。也可以勾选「待机呼吸」「闪避翻滚」「转身旋跳」「挥手鞠躬」。每段独立使用同一张参考图。换角色时，勾选 `UPLOAD_REFERENCE` 从电脑选图，或在 `IMAGE_PATH` 输入已挂载的 Drive 路径。
-
-Notebook 会检测实际 GPU 和可用显存。A100 和 G4（NVIDIA RTX PRO 6000 Blackwell Server Edition）在可用显存达到 32 GiB 时使用标准解码，低于该值时采用低显存模式和分块解码。L4 始终采用分块解码。三种 GPU 共用约 24.22 GiB 的 W2 权重。每项动作默认输出 33 帧 MP4 和 4224×128 的彩色透明 PNG。也可用 17 帧试跑，或用 49 帧容纳较长的动作。
-
-默认开启 `CACHE_MODELS_ON_DRIVE`，首次按需把 WAN 和 BiRefNet 下载到 `我的云端硬盘/CharacterPipeline/models/`，完整一套约占 27 GB。新会话会从 Drive 复制模型到本地磁盘进行推理；若旧版已建 `CharacterPipeline/wan-models/`，WAN 会继续使用该目录。
-
-视频和图集默认保存到 `CharacterPipeline/runs/`。W2 先保存视频，再执行 W3。换卡或中断后，将已保存的 MP4 路径填入 `RESUME_MP4`，即可跳过 WAN，只用 BiRefNet 导出图集。
 
 ## Quick start
 

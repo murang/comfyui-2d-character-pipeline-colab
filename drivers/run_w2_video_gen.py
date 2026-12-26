@@ -9,10 +9,10 @@ from pathlib import Path
 
 if __package__:
     from . import workflow_client as client
-    from .motion_presets import MOTIONS, motion_prompts
+    from .motion_presets import DEFAULT_NEGATIVE, MOTIONS, motion_prompts
 else:
     import workflow_client as client
-    from motion_presets import MOTIONS, motion_prompts
+    from motion_presets import DEFAULT_NEGATIVE, MOTIONS, motion_prompts
 
 WORKFLOW_PATH = Path(__file__).parent.parent / "workflows" / "w2-video-gen" / "workflow_api.json"
 ANIMATION_NAME_BASE = "idle_breathing"
@@ -55,8 +55,26 @@ NEG_PROMPT = (
 )
 
 
+def _resolve_prompts(motion: str | None, positive_prompt: str | None,
+                     negative_prompt: str | None) -> tuple[str, str]:
+    if motion is not None:
+        if positive_prompt is not None or negative_prompt is not None:
+            raise ValueError("Choose either a motion preset or custom prompts.")
+        return motion_prompts(motion)
+    if positive_prompt is None:
+        if negative_prompt is not None:
+            raise ValueError("A negative prompt requires a custom positive prompt.")
+        return POS_PROMPT, NEG_PROMPT
+    if not isinstance(positive_prompt, str) or not positive_prompt.strip():
+        raise ValueError("The positive prompt must be non-empty text.")
+    if negative_prompt is not None and not isinstance(negative_prompt, str):
+        raise ValueError("The negative prompt must be text.")
+    return positive_prompt, DEFAULT_NEGATIVE if negative_prompt is None else negative_prompt
+
+
 def build_workflow(animation_name: str, keyframe_image: str, frames: int = NUM_FRAMES,
-                   tiled_decode: bool = False, *, motion: str | None = None) -> dict:
+                   tiled_decode: bool = False, *, motion: str | None = None,
+                   positive_prompt: str | None = None, negative_prompt: str | None = None) -> dict:
     if frames < 1 or (frames - 1) % 4:
         raise ValueError(f"WAN frame count must be positive and satisfy 4n+1, got {frames}")
     wf = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
@@ -102,7 +120,7 @@ def build_workflow(animation_name: str, keyframe_image: str, frames: int = NUM_F
         )
 
     wf[load_image]["inputs"]["image"] = keyframe_image
-    positive, negative = (POS_PROMPT, NEG_PROMPT) if motion is None else motion_prompts(motion)
+    positive, negative = _resolve_prompts(motion, positive_prompt, negative_prompt)
     wf[pos_text]["inputs"]["text"] = positive
     wf[neg_text]["inputs"]["text"] = negative
     for nid in sampler_nodes_list:
@@ -116,7 +134,8 @@ def build_workflow(animation_name: str, keyframe_image: str, frames: int = NUM_F
 
 def run(*, comfyui_root: Path = client.DEFAULT_ROOT, comfy_url: str = client.DEFAULT_URL,
         animation_name: str | None = None, source_image: Path | None = None,
-        frames: int = NUM_FRAMES, tiled_decode: bool = False, motion: str | None = None) -> Path:
+        frames: int = NUM_FRAMES, tiled_decode: bool = False, motion: str | None = None,
+        positive_prompt: str | None = None, negative_prompt: str | None = None) -> Path:
     """Submit W2 and return the MP4 reported by this job's SaveVideo node."""
     root = Path(comfyui_root).expanduser().resolve()
     base = motion if motion is not None else ANIMATION_NAME_BASE
@@ -127,7 +146,8 @@ def run(*, comfyui_root: Path = client.DEFAULT_ROOT, comfy_url: str = client.DEF
         if source_image is None:
             raise FileNotFoundError(f"No W1 keyframe in {poses}. Use --source-image or run W1 first.")
     staged = client.stage_input(Path(source_image).expanduser(), root / "input")
-    workflow = build_workflow(name, staged, frames, tiled_decode, motion=motion)
+    workflow = build_workflow(name, staged, frames, tiled_decode, motion=motion,
+                              positive_prompt=positive_prompt, negative_prompt=negative_prompt)
     print(f"[W2] {name} | keyframe={source_image} | frames={frames} | tiled decode={tiled_decode}", flush=True)
     history = client.submit_and_wait(workflow, comfy_url, timeout_s=1800)
     result = client.saved_file(history, workflow, "SaveVideo", root / "output", ".mp4")
@@ -140,8 +160,15 @@ def main() -> None:
     client.add_run_arguments(parser, NUM_FRAMES)
     parser.add_argument("--source-image", type=Path, help="Image to use in place of a W1 output")
     parser.add_argument("--motion", choices=MOTIONS, help="Motion preset and default animation name")
+    parser.add_argument("--positive-prompt", help="Custom motion description in place of --motion")
+    parser.add_argument("--negative-prompt", help="Override the default exclusions for --positive-prompt")
     parser.add_argument("--tiled-decode", action="store_true", help="Use spatial and temporal VAE tiles")
-    run(**vars(parser.parse_args()))
+    args = parser.parse_args()
+    try:
+        _resolve_prompts(args.motion, args.positive_prompt, args.negative_prompt)
+    except ValueError as error:
+        parser.error(str(error))
+    run(**vars(args))
 
 
 if __name__ == "__main__":
