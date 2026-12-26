@@ -17,6 +17,9 @@ PROJECT = Path(__file__).resolve().parents[1]
 COMFY_REV = "dc3f8f314a987d23115ed278693e76cf6e72a5a0"
 GGUF_REV = "6ea2651e7df66d7585f6ffee804b20e92fb38b8a"
 RMBG_REV = "d7402513f23f58db7d56754b02a4f51a148b4941"
+# SentencePiece 0.2.3 ships generated code requiring protobuf 7.36.1, while
+# Colab can supply protobuf 6.x via the venv's inherited system site packages.
+TOKENIZER_PACKAGES = ("sentencepiece==0.2.1", "protobuf==6.33.6")
 
 
 def _checkout(destination: Path, repository: str, revision: str) -> None:
@@ -56,8 +59,20 @@ def _link_node(source: Path, destination: Path) -> None:
     destination.symlink_to(source, target_is_directory=source.is_dir())
 
 
+def _check_gguf_tokenizer() -> None:
+    """Exercise the generated module CLIPLoaderGGUF imports lazily for UMT5."""
+    from sentencepiece import sentencepiece_model_pb2 as model
+
+    sample = model.ModelProto()
+    sample.pieces.add(piece="test", score=0.0)
+    if model.ModelProto.FromString(sample.SerializeToString()) != sample:
+        raise RuntimeError("SentencePiece ModelProto round trip failed.")
+
+
 def _check_inference_packages() -> None:
     """Run in the server interpreter before downloading the WAN weights."""
+    _check_gguf_tokenizer()
+
     import av
     import cv2
     import gguf
@@ -106,14 +121,19 @@ def install_pipeline(comfy_root: Path) -> Path:
     subprocess.run([
         python, "-m", "pip", "install", "-c", constraints,
         "-r", root / "requirements.txt", "-r", gguf / "requirements.txt",
+        *TOKENIZER_PACKAGES,
         # RMBG uses the pre-1.0 hf_hub_download(local_dir_use_symlinks=...)
         # API. The downloaded BiRefNet model imports timm and torchvision.ops.
         "huggingface-hub==0.36.0", "transformers==4.57.6", "timm==1.0.21", "opencv-python-headless",
     ], check=True)
-    subprocess.run(
+    check = subprocess.run(
         [python, "-c", "from colab.setup_pipeline import _check_inference_packages; _check_inference_packages()"],
-        cwd=PROJECT, check=True,
+        cwd=PROJECT, stderr=subprocess.PIPE, text=True,
     )
+    if check.returncode:
+        # Colab may hide stderr inherited by a child process.
+        detail = check.stderr.strip().rpartition("\n")[2] or f"exit code {check.returncode}"
+        raise RuntimeError(f"ComfyUI 依赖检查失败，尚未启动服务。{detail[:800]}")
     return python
 
 
