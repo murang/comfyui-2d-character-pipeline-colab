@@ -1,4 +1,5 @@
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
@@ -35,7 +36,9 @@ class ModelCacheTest(unittest.TestCase):
         utils.WeakFileLock = lambda *args, **kwargs: nullcontext()
         hub.utils = utils
         context.enter_context(patch.dict(sys.modules, {hub.__name__: hub, utils.__name__: utils}))
+        context.enter_context(patch.dict(os.environ))
         context.enter_context(redirect_stdout(StringIO()))
+        context.enter_context(patch("time.sleep"))
 
     def model(self, workflow, source, folder, data, name=None):
         self.payloads[source] = data
@@ -127,15 +130,55 @@ class ModelCacheTest(unittest.TestCase):
         self.assertEqual(self.network.call_args.kwargs["filename"], self.vae.source)
         self.assert_copies(self.first, self.high, self.vae)
 
-    def test_bad_hub_payload_is_never_published_and_can_be_retried(self):
-        def corrupted(**kwargs):
-            path = Path(self.serve(**kwargs))
-            path.write_bytes(b"?" * path.stat().st_size)
-            return str(path)
+    def test_timeout_retries_only_the_interrupted_file_without_forcing_a_restart(self):
+        def timeout_once(**kwargs):
+            if kwargs["filename"] == self.vae.source and self.network.call_count == 2:
+                self.assert_copies(self.first, self.high)
+                raise TimeoutError("read timed out")
+            return self.serve(**kwargs)
 
-        self.network.side_effect = corrupted
+        self.network.side_effect = timeout_once
+        self.cli(self.first, "--w2")
+        self.assertEqual([(call.kwargs["filename"], call.kwargs["force_download"])
+                          for call in self.network.call_args_list],
+                         [(self.high.source, False), (self.vae.source, False), (self.vae.source, False)])
+        self.assert_copies(self.first, self.high, self.vae)
+
+    def test_wrapped_forbidden_error_keeps_status_without_retry_or_credentials(self):
+        cause = OSError("https://example.test/file?signature=secret-value")
+        cause.response = Mock(status_code=403)
+        wrapped = RuntimeError("Authorization: Bearer fixture-token")
+        wrapped.__cause__ = cause
+        self.network.side_effect = wrapped
+        with self.assertRaisesRegex(RuntimeError, "HTTP 403") as caught:
+            downloader.download_one(self.high, self.first / "models", "fixture-token")
+        self.network.assert_called_once()
+        self.assertNotIn("fixture-token", str(caught.exception))
+        self.assertNotIn("secret-value", str(caught.exception))
+
+    def serve_corrupt(self, **kwargs):
+        path = Path(self.serve(**kwargs))
+        path.write_bytes(b"?" * path.stat().st_size)
+        return str(path)
+
+    def test_corrupt_payload_forces_one_clean_retry(self):
+        def corrupt_once(**kwargs):
+            if self.network.call_count == 1:
+                return self.serve_corrupt(**kwargs)
+            return self.serve(**kwargs)
+
+        self.network.side_effect = corrupt_once
+        target = downloader.download_one(self.high, self.first / "models", None)
+        self.assertEqual([call.kwargs["force_download"] for call in self.network.call_args_list],
+                         [False, True])
+        self.assertEqual(target.read_bytes(), self.payloads[self.high.source])
+
+    def test_bad_hub_payload_is_never_published_and_can_be_retried(self):
+        self.network.side_effect = self.serve_corrupt
         with self.assertRaises(SystemExit):
             self.cli(self.first, "--w2")
+        self.assertEqual([call.kwargs["force_download"] for call in self.network.call_args_list],
+                         [False, True])
         for location in (self.first / "models", self.cache):
             self.assertFalse(self.high.destination(location).exists())
 

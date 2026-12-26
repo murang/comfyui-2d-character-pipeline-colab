@@ -22,6 +22,7 @@ import hashlib
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -169,9 +170,58 @@ class CopyIntegrityError(RuntimeError):
     """A candidate source did not produce the expected bytes in the destination."""
 
 
+def _transfer_error(error: Exception) -> tuple[str, bool]:
+    """Inspect wrapped Hub failures without printing request headers or signed URLs."""
+    cause = error
+    retryable = False
+    kinds = []
+    while cause is not None and len(kinds) < 6:
+        status = getattr(getattr(cause, "response", None), "status_code", None)
+        if isinstance(status, int):
+            return f"HTTP {status}", status in (408, 429) or 500 <= status < 600
+        kind = type(cause).__name__
+        kinds.append(kind)
+        if isinstance(cause, (TimeoutError, ConnectionError)) or kind in (
+            "Timeout", "ReadTimeout", "ConnectTimeout", "ConnectionError", "ChunkedEncodingError",
+        ):
+            retryable = True
+        cause = cause.__cause__ or cause.__context__
+    return " / ".join(kinds), retryable
+
+
+def _download_verified(model: Model, staging: Path, token: str | None) -> Path:
+    from huggingface_hub import hf_hub_download
+
+    label = f"{model.repo}/{model.source}"
+    force = (staging / model.source).is_file()
+    # Resume ordinary interruptions. A preallocated partial can have the right
+    # length even if some chunks are missing, so verify before publishing it.
+    for attempt in range(3):
+        print(f"  [download] {label} ({model.size_label})", flush=True)
+        try:
+            staged = Path(hf_hub_download(
+                repo_id=model.repo, filename=model.source, local_dir=staging,
+                token=token, force_download=force, revision=model.revision,
+            ))
+        except Exception as error:
+            detail, retryable = _transfer_error(error)
+            if not retryable or attempt == 2:
+                raise RuntimeError(f"Download failed for {label} ({detail}).") from None
+            delay = 2 ** (attempt + 1)
+            print(f"  [retry] {label} ({detail}), retrying in {delay}s", flush=True)
+            time.sleep(delay)
+            continue
+        if valid_model(staged, model):
+            return staged
+        if force or attempt == 2:
+            break
+        print(f"  [retry] Integrity check failed for {label}, downloading a fresh copy.", flush=True)
+        force = True
+    raise RuntimeError(f"Integrity check failed for {label}.")
+
+
 def download_one(model: Model, models_dir: Path, token: str | None,
                  *, copy_source: Path | None = None) -> Path:
-    from huggingface_hub import hf_hub_download
     from huggingface_hub.utils import WeakFileLock
 
     target = model.destination(models_dir)
@@ -200,20 +250,7 @@ def download_one(model: Model, models_dir: Path, token: str | None,
         staged = staging / model.source
         if not valid_model(staged, model):
             require_space(staging, remaining_download_bytes(model, staging))
-            print(f"  [download] {model.repo}/{model.source} ({model.size_label})")
-            try:
-                staged = Path(hf_hub_download(
-                    repo_id=model.repo, filename=model.source, local_dir=staging,
-                    token=token, force_download=staged.is_file(),
-                    revision=model.revision,
-                ))
-            except Exception as error:
-                # HTTP exceptions can include credentials or signed download URLs.
-                status = getattr(getattr(error, "response", None), "status_code", None)
-                detail = f"HTTP {status}" if status else type(error).__name__
-                raise RuntimeError(f"Download failed for {model.repo}/{model.source} ({detail}).") from None
-            if not valid_model(staged, model):
-                raise RuntimeError(f"Integrity check failed for {model.repo}/{model.source}.")
+            staged = _download_verified(model, staging, token)
         staged.replace(target)
         print(f"  [ready] {target}")
         return target
@@ -320,6 +357,11 @@ def interactive_menu():
 
 
 def main():
+    # Hub reads these once, at import time. Keep the settings local to this CLI.
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+    os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
+    os.environ.setdefault("HF_HUB_VERBOSITY", "error")
     parser = argparse.ArgumentParser(description="Download pipeline models into ComfyUI")
     parser.add_argument("--comfyui-root", required=True,
                         help="Path to your ComfyUI installation (the folder containing models/)")
@@ -349,7 +391,7 @@ def main():
     try:
         run(comfyui_root, workflows, args.token, cache_root=args.cache_root)
     except ImportError:
-        sys.exit("Missing downloader dependencies. Install huggingface_hub in this environment.")
+        sys.exit("[error] Missing downloader dependencies. Install huggingface_hub in this environment.")
     except (OSError, RuntimeError, ValueError) as error:
         sys.exit(f"[error] {error}")
 

@@ -2,6 +2,7 @@
 
 import atexit
 import json
+import re
 import socket
 import subprocess
 import tempfile
@@ -114,6 +115,36 @@ def install_pipeline(comfy_root: Path) -> Path:
         cwd=PROJECT, check=True,
     )
     return python
+
+
+def run_model_download(command) -> None:
+    """Stream downloader messages to Colab without exposing raw Hub logs or CLI arguments."""
+    stage = next((arg[2:].upper() for arg in command if arg in ("--w2", "--w3")), "ComfyUI")
+    allowed = ("Preparing ", "Models ready in ", "  [download] ", "  [retry] ",
+               "  [skip] ", "  [ready] ", "  [copied] ", "[error] ")
+    sensitive = re.compile(r"://|authorization:|bearer |token=|signature=|x-amz-|x-goog-|hf_[a-z0-9]{6,}", re.I)
+    error = None
+    # Only the driver's own single-line diagnostics should reach the notebook.
+    # The Hub can log multi-line HTTP exceptions, including signed URLs.
+    with subprocess.Popen(
+        [command[0], "-u", *command[1:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace",
+    ) as process:
+        try:
+            for raw in process.stdout:
+                line = raw.rstrip("\r\n")
+                if not line.startswith(allowed) or sensitive.search(line):
+                    continue
+                if line.startswith("[error] "):
+                    error = line
+                else:
+                    print(line, flush=True)
+            code = process.wait()
+        except BaseException:
+            process.kill()
+            raise
+    if code:
+        raise RuntimeError(error or f"{stage} 模型准备失败，下载进程退出码 {code}。")
 
 
 _process = None

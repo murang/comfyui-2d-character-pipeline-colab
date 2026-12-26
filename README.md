@@ -101,7 +101,7 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 
 1. **上传素材**。第 1 格可以一次选齐，也可以先选提示词或参考图，文件可放在不同文件夹。
 2. **补齐素材，检查首帧和动作**。第 2 格从 GitHub 拉取 `main` 分支，显示提交号并检查 GPU。如果先传了 `jump.txt`，本格会自动打开选择窗口，只需补传参考图。如果先传了图片，就只补传提示词。取消补传后可直接重跑第 2 格，第 1 格的文件会保留。核对居中补白的首帧和每个动作的提示词。默认 33 帧，可选 17 帧试跑或 49 帧长动作。
-3. **准备模型**。第 3 格安装 ComfyUI 和节点，并准备 WAN 权重。L4 或可用显存低于 32 GiB 时自动分块解码。
+3. **准备模型**。第 3 格安装 ComfyUI 和节点，并下载、校验四份 W2 模型。L4 或可用显存低于 32 GiB 时自动分块解码。
 4. **生成视频**。第 4 格用同一张首帧和各自的提示词分别生成 512×512、16 fps 的 MP4。重跑本格会跳过已经完成的动作。
 5. **导出图集**。第 5 格用 BiRefNet 去背景，生成每帧 128×128 的横排透明 PNG，并默认下载结果 ZIP。取消勾选 `COLOR` 可导出灰度版。
 
@@ -125,6 +125,8 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 在 `actions` 中写 `{"motion": "jump_land"}` 可以使用[内置动作预设](drivers/motion_presets.py)。自定义动作和预设可以放在同一份清单里。
 
 ### 保存与恢复
+
+如果模型下载中断，请保留当前运行时，直接重跑出错的第 3 格或第 5 格。下载器默认使用 HTTP 续传，遇到临时网络故障会自动重试。看到 `[skip]` 表示该文件已经通过校验，`[ready]` 表示新文件已就绪。若仍失败，请查看 `[error]` 后的文件名及 HTTP 状态或异常类型。
 
 上传和生成的文件都在 Git 仓库之外。默认保存到 `/content/CharacterPipeline/runs/<批次>/`，释放运行时后临时文件会丢失。下载包内的 `reference.png` 和 `prompts.json` 可以一起重新上传，复用本批次的首帧和完整提示词。
 
