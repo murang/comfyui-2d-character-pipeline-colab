@@ -8,9 +8,10 @@ import subprocess
 import tempfile
 import time
 import venv
+from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -170,6 +171,58 @@ def run_model_download(command) -> None:
 _process = None
 
 
+def release_models(url: str) -> None:
+    request = Request(f"{url}/free", data=b'{"unload_models": true, "free_memory": true}',
+                      headers={"Content-Type": "application/json"})
+    try:
+        with urlopen(request, timeout=30):
+            pass
+    except OSError as error:
+        raise RuntimeError(f"ComfyUI /free 释放显存失败。{error}") from None
+
+
+@contextmanager
+def workflow_job(root: Path, stage: str, action: str):
+    """Attach this action's context without dumping prompts, URLs or an entire server log."""
+    log = root / ".colab-runtime" / "server.log"
+    try:
+        offset = log.stat().st_size
+    except OSError:
+        offset = 0
+    try:
+        yield
+    except Exception as error:
+        code = _process.poll() if _process is not None else None
+        step = 4 if stage == "W2" else 5
+        reason = f"{type(error).__name__} · {error}"
+        if code is not None:
+            hint = f"ComfyUI 已退出（退出码 {code}），重跑第 {step} 格会重新启动服务。"
+        elif "out of memory" in reason.lower() or "OutOfMemoryError" in reason:
+            hint = "显存不足。请释放其他任务占用的显存。"
+            hint += "也可从第 2 格改用 17 帧。" if stage == "W2" else "恢复外部视频时可先缩短视频或降低分辨率。"
+        elif "unconfirmed" in reason:
+            hint = "未收到任务 ID，任务可能仍在执行。请先检查服务日志和队列，避免重复提交。"
+        elif isinstance(error, TimeoutError) or "/history" in reason:
+            hint = f"连接恢复后重跑第 {step} 格，会先查询原任务的队列和历史记录。"
+        else:
+            hint = f"排除错误后重跑第 {step} 格，已通过校验的结果会保留。"
+        # Only expose stack locations from this job. Exception text from the
+        # structured API is already filtered, raw server output may contain secrets.
+        locations = []
+        try:
+            with log.open("rb") as stream:
+                end = stream.seek(0, 2)
+                stream.seek(max(offset, end - 8192))
+                tail = stream.read(8192).decode("utf-8", errors="replace")
+            locations = re.findall(r'^\s*File "([^"\n]+\.py)", line (\d+)', tail, re.M)
+        except OSError:
+            pass  # A missing log must never mask the original exception.
+        trace = " → ".join(f"{Path(path).name}:{line}" for path, line in locations[-3:])
+        if trace:
+            reason += f"\n服务端调用位置 {trace}"
+        raise RuntimeError(f"[{stage}] 动作「{action}」失败。{reason}\n{hint}\n服务日志 {log}") from None
+
+
 def stop_server() -> None:
     """Stop only the ComfyUI child started by this notebook kernel."""
     global _process
@@ -216,7 +269,8 @@ def start_server(comfy_root: Path, *, extra_args=(), port: int = 8188) -> str:
     args = [str(python), "-u", str(root / "main.py"), "--listen", "127.0.0.1", "--port", str(port), *extra_args]
     if _process is not None and _process.poll() is None:
         if _process.args == args:
-            _check_nodes(url)
+            # This exact process already passed the full /object_info check.
+            # Avoid enumerating all nodes and model files on each cell retry.
             return url
         stop_server()
     with socket.socket() as probe:
@@ -224,7 +278,10 @@ def start_server(comfy_root: Path, *, extra_args=(), port: int = 8188) -> str:
             raise RuntimeError(f"Port {port} is in use. Choose a free port for this runtime.")
 
     log_path = root / ".colab-runtime" / "server.log"
-    with log_path.open("wb") as log:
+    # Preserve a crashed worker's diagnostics when the next cell run restarts it.
+    with log_path.open("ab") as log:
+        log.write(b"\n--- ComfyUI start ---\n")
+        log.flush()
         _process = subprocess.Popen(args, cwd=root, stdout=log, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + 300
@@ -239,5 +296,5 @@ def start_server(comfy_root: Path, *, extra_args=(), port: int = 8188) -> str:
         raise RuntimeError(f"ComfyUI did not start (exit code {_process.poll()}).")
     except BaseException:
         stop_server()
-        print(f"ComfyUI log: {log_path}\n{log_path.read_text(encoding='utf-8', errors='replace')[-4000:]}")
+        print(f"ComfyUI log: {log_path}")
         raise
