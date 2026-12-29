@@ -95,7 +95,7 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 
 ## Google Colab · A100 / G4 / L4
 
-[在 Colab 打开角色动作工作台](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb)，在「运行时 → 更改运行时类型」选择 A100、G4 或 L4。无需在本机安装 ComfyUI、上传源码包或连接 Google Drive。
+[在 Colab 打开角色动作工作台](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb)，在「运行时 → 更改运行时类型」选择 A100、G4 或 L4。无需在本机安装 ComfyUI 或上传源码包。第 2 格默认挂载 Google Drive 保存结果并缓存模型。如需仅使用 Colab 临时磁盘，可同时取消勾选 `SAVE_TO_DRIVE` 和 `CACHE_MODELS_ON_DRIVE`。
 
 生成新视频需要一张角色全身图（PNG、JPG、JPEG 或 WebP）和提示词文件（一个或多个 TXT，或一个 JSON）。首次试跑可下载[精灵参考图](samples/inputs/forest_scout.png)和[挥手提示词](samples/inputs/wave.txt)。示例图也需要手动上传。
 
@@ -103,7 +103,7 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 2. **补齐素材，检查首帧和动作**。第 2 格从 GitHub 拉取 `main` 分支，显示提交号并检查 GPU。如果先传了 `jump.txt`，本格会自动打开选择窗口，只需补传参考图。如果先传了图片，就只补传提示词。取消补传后可直接重跑第 2 格，第 1 格的文件会保留。核对居中补白的首帧和每个动作的提示词。默认 33 帧，可选 17 帧试跑或 49 帧长动作。
 3. **准备模型**。第 3 格安装 ComfyUI 和节点，并下载、校验四份 W2 模型。L4 或可用显存低于 32 GiB 时自动分块解码。
 4. **生成视频**。第 4 格用同一张首帧和各自的提示词分别生成 512×512、16 fps 的 MP4。重跑时会解码检查已有视频，只补做缺失、损坏或帧数不符的动作。
-5. **导出图集**。第 5 格先核对整批视频，再按需用 BiRefNet 去背景，生成每帧 128×128 的横排透明 PNG。取消勾选 `COLOR` 可导出灰度版。自动下载的 ZIP 只包含本次所选版本的图集和本批次的输入、视频。
+5. **导出图集**。第 5 格先核对整批视频，再按需用 BiRefNet 去背景，生成每帧 128×128 的横排透明 PNG。取消勾选 `COLOR` 可导出灰度版。默认显示 Drive 保存目录，关闭 `SAVE_TO_DRIVE` 后会自动下载 ZIP。
 
 ### 如何写提示词
 
@@ -134,10 +134,10 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 
 如果模型下载中断，请保留当前运行时，直接重跑出错的第 3 格或第 5 格。下载器默认使用 HTTP 续传，遇到临时网络故障会自动重试。看到 `[skip]` 表示该文件已经通过校验，`[ready]` 表示新文件已就绪。若仍失败，请查看 `[error]` 后的文件名及 HTTP 状态或异常类型。
 
-上传和生成的文件都在 Git 仓库之外。默认保存到 `/content/CharacterPipeline/runs/<批次>/`，释放运行时后临时文件会丢失。下载包内的 `reference.png` 和 `prompts.json` 可以一起重新上传，复用本批次的首帧和完整提示词。
+上传和生成的文件都在 Git 仓库之外。将批次目录中的 `reference.png` 和 `prompts.json` 一起重新上传，即可复用本批次的首帧和完整提示词。
 
-- `SAVE_TO_DRIVE` 将结果持续保存到 `我的云端硬盘/CharacterPipeline/runs/`，同时关闭自动下载。
-- `CACHE_MODELS_ON_DRIVE` 将 WAN 和 BiRefNet 缓存到相邻的 `models/` 目录，约需 27 GB。已有的 `wan-models/` 缓存仍可复用。
+- `SAVE_TO_DRIVE` 默认开启，将首帧、提示词、视频和图集保存到 `我的云端硬盘/CharacterPipeline/runs/<批次>/`。关闭后改存到 `/content/CharacterPipeline/runs/<批次>/`，释放运行时后临时文件会丢失。
+- `CACHE_MODELS_ON_DRIVE` 默认开启，将 WAN 和 BiRefNet 缓存到 `我的云端硬盘/CharacterPipeline/models/`，约需 27 GB。已有的 `wan-models/` 缓存仍可复用。
 - 第 1 格填写 `RESUME_MP4` 指向 Colab 或 Drive 上的已有 MP4，可跳过素材上传、WAN 下载和视频生成，直接导出图集。
 
 在本机终端等待可用 GPU 并接收桌面通知，见 [macOS 和 Windows/WSL 使用说明](docs/colab-gpu-watch.md)。
