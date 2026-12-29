@@ -66,13 +66,15 @@ Put essential instructions in the positive prompt. The driver supplies both text
 2. Stage 1 latent → `VRAMUnloadModel` (evicts the high-noise patcher from VRAM) → latent passthrough.
 3. `UnetLoaderGGUF` (low-noise expert) → `ModelSamplingSD3` (shift 8) → `KSamplerAdvanced` **stage 2** (`add_noise=disable`, steps 4, `start_at_step=2`, `end_at_step=10000`, `return_with_leftover_noise=disable`).
 4. Stage 2 latent → `VRAMUnloadModel` (evicts the low-noise patcher) → `VAEDecode`.
-5. `VAEDecode` → `CreateVideo` (fps 16) → `SaveVideo` into `character_pipeline/base_animations/<animation>/<animation>` (`_NNNNN_.mp4` counter + extension added automatically).
+5. `VAEDecode` → optional `ImageFromBatch` → `CreateVideo` (fps 16) → `SaveVideo` into `character_pipeline/base_animations/<animation>/<animation>` (`_NNNNN_.mp4` counter + extension added automatically).
 
 The single-image conditioning node is `WanImageToVideo` (not `WanFirstLastFrameToVideo`) — it takes just `start_image`, which is how single-keyframe i2v works in ComfyUI master.
 
-### Frame count constraint
+### Output frame count
 
-`length` must satisfy WAN's `4n + 1` rule: `9`, `13`, `17`, `21`, `25`, `33`, `49`, `81`. A value like `10` or `50` will fail. At 16 fps:
+`--frames` (Colab `FRAMES`) sets the exact MP4 frame count. The driver rounds `WanImageToVideo.length` up to the next valid `4n + 1` value when needed. In that case, `ImageFromBatch` keeps the first requested frames after VAE decoding, before encoding the MP4. For example, `--frames 80` generates 81 frames and saves the first 80. Use `--frames 80` in W3 for the matching sheet.
+
+The driver accepts integers from 1 to 4096, the limit for `ImageFromBatch.length`. Available GPU memory can limit practical clip lengths well below that. If you also plan to run the separate W4 cosmetic workflow, choose a `4n + 1` output count because W4 still requires it.
 
 | Frames | Seconds |
 |---|---|
@@ -81,6 +83,7 @@ The single-image conditioning node is `WanImageToVideo` (not `WanFirstLastFrameT
 | 25 | ~1.6 s |
 | 33 | ~2.0 s |
 | 49 | ~3.0 s |
+| 80 | 5 s |
 
 Default: **33** (2 s). Idle / breathing / subtle motion plays well at 25-33; walking / running cycles typically want 33-49.
 
@@ -155,7 +158,7 @@ The CLI accepts the input, animation name and frame count. The driver defines th
 | `--animation-name` | Motion key, or `idle_breathing` when no preset is selected | Names the output directory. With a W1 keyframe and no explicit directory name, the driver follows the latest version for that base name. |
 | `--source-image` | Latest W1 keyframe | Path to a character image to stage as the first frame. |
 | `SEED` | `92003` | Applied to both sampler stages. Re-roll if the motion has ghost limbs or jitter. |
-| `NUM_FRAMES` | `33` | Must satisfy `4n + 1`. Propagate into Workflow 3 so the sprite sheet cell count matches. |
+| `--frames` / `NUM_FRAMES` | `33` | Output frame count. Pass the same value to Workflow 3. |
 | `FPS` | `16` | `CreateVideo` frame rate. |
 | `POS_PROMPT` | Original idle prompt | Used when neither a preset nor custom prompts are supplied. |
 | `NEG_PROMPT` | Original faceless-character prompt | Used alongside `POS_PROMPT`. |

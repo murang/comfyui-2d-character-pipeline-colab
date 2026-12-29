@@ -11,6 +11,38 @@ def inputs_for(graph, class_type):
     return next(node["inputs"] for node in graph.values() if node["class_type"] == class_type)
 
 
+class W2FrameCountTest(unittest.TestCase):
+    def test_trim_after_decode_before_encoding(self):
+        for requested, generated in ((2, 5), (78, 81), (79, 81), (80, 81), (82, 85), (4096, 4097)):
+            for tiled in (False, True):
+                with self.subTest(frames=requested, tiled=tiled):
+                    graph = w2.build_workflow("run", "reference.png", requested, tiled)
+                    self.assertEqual(inputs_for(graph, "WanImageToVideo")["length"], generated)
+                    video = inputs_for(graph, "CreateVideo")
+                    self.assertEqual(video["fps"], 16)
+                    trim_id, slot = video["images"]
+                    self.assertEqual((graph[trim_id]["class_type"], slot), ("ImageFromBatch", 0))
+                    trim = graph[trim_id]["inputs"]
+                    self.assertEqual((trim["batch_index"], trim["length"]), (0, requested))
+                    decode_id, slot = trim["image"]
+                    decode_type = "VAEDecodeTiled" if tiled else "VAEDecode"
+                    self.assertEqual((graph[decode_id]["class_type"], slot), (decode_type, 0))
+
+    def test_aligned_lengths_keep_the_original_video_path(self):
+        for frames in (1, 17, 33, 49, 81):
+            with self.subTest(frames=frames):
+                graph = w2.build_workflow("run", "reference.png", frames)
+                self.assertEqual(inputs_for(graph, "WanImageToVideo")["length"], frames)
+                decode_id, slot = inputs_for(graph, "CreateVideo")["images"]
+                self.assertEqual((graph[decode_id]["class_type"], slot), ("VAEDecode", 0))
+                self.assertNotIn("ImageFromBatch", {n["class_type"] for n in graph.values()})
+
+    def test_invalid_output_counts_are_rejected(self):
+        for frames in (0, -1, 4097, True, 80.5, "80"):
+            with self.subTest(frames=frames), self.assertRaisesRegex(ValueError, "frame count"):
+                w2.build_workflow("run", "reference.png", frames)
+
+
 class W2MotionPresetsTest(unittest.TestCase):
     def test_presets_drive_reference_image_and_both_prompts_for_49_frames(self):
         self.assertTrue({"idle_breathing", "sprint_stop", "jump_land", "dodge_roll", "spin_jump", "wave_bow"} <= MOTIONS.keys())
@@ -68,12 +100,14 @@ class W2MotionPresetsTest(unittest.TestCase):
             source.write_bytes(b"uploaded reference")
             args = ["w2", "--comfyui-root", folder, "--source-image", str(source),
                     "--animation-name", "turn", "--positive-prompt", "turn left",
-                    "--negative-prompt", "blur"]
+                    "--negative-prompt", "blur", "--frames", "80"]
             with patch("sys.argv", args), patch.object(w2.client, "submit_and_wait") as submit, \
                     patch.object(w2.client, "saved_file", return_value=root / "turn.mp4"):
                 w2.main()
             graph = submit.call_args.args[0]
             wan = inputs_for(graph, "WanImageToVideo")
+            self.assertEqual(wan["length"], 81)
+            self.assertEqual(inputs_for(graph, "ImageFromBatch")["length"], 80)
             staged = graph[wan["start_image"][0]]["inputs"]["image"]
             self.assertEqual((root / "input" / staged).read_bytes(), source.read_bytes())
             self.assertEqual(graph[wan["positive"][0]]["inputs"]["text"], "turn left")

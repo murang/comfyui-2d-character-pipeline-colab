@@ -104,7 +104,7 @@ Edit at the top of `run_w3_spritesheet.py`:
 | Knob | Default | Effect |
 |---|---|---|
 | `ANIMATION_NAME` | `"idle_breathing"` | Used for input mp4 discovery and output filename. |
-| `NUM_FRAMES` | `33` | Must match Workflow 2's `NUM_FRAMES`. Must satisfy the `4n+1` rule from Workflow 2 (because the mp4 has that many frames). |
+| `--frames` / `NUM_FRAMES` | `33` | Match the frame count of the saved MP4. Colab uses the decoded frame count automatically. |
 | `CELL_SIZE` | `128` | Output cell width / height in pixels. |
 | `RMBG_MODEL` | `"BiRefNet_toonout"` | Segmentation model — swap for semi-realistic subjects (see alternates table above). |
 
@@ -134,7 +134,7 @@ Most time is BiRefNet inference; the stitch chain is near-instant.
 
 ### Sprite sheet has more / fewer cells than expected
 
-- `NUM_FRAMES` in the driver doesn't match the actual frame count of the mp4. Workflow 2 produces `NUM_FRAMES` frames (from its `WanImageToVideo.length` input); keep them in sync.
+- Check the actual frame count of the MP4. For example, when W2 generates 81 frames and saves 80, use `--frames 80` in W3.
 - The `ImageFromBatch` at node id 3 (`length` field) is still hardcoded to the old count in the JSON. The driver rewrites this at build time — but if editing the workflow by hand, remember to update it.
 
 ### Output is coloured, not greyscale

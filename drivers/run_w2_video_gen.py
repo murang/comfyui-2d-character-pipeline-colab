@@ -1,7 +1,8 @@
 """Generate a Wan 2.2 animation from a W1 keyframe or an explicit source image.
 
+Set --frames to the exact MP4 frame count. At 16 fps, --frames 80 gives 5 seconds.
 With no arguments, follow the latest version of idle_breathing under the
-original local ComfyUI installation. Run with --help for Colab options.
+original local ComfyUI installation.
 """
 import argparse
 import json
@@ -18,6 +19,7 @@ WORKFLOW_PATH = Path(__file__).parent.parent / "workflows" / "w2-video-gen" / "w
 ANIMATION_NAME_BASE = "idle_breathing"
 SEED = 92003
 NUM_FRAMES = 33
+MAX_FRAMES = 4096  # ImageFromBatch.length limit for trimming and sprite sheet export.
 FPS = 16
 
 POS_PROMPT = (
@@ -72,17 +74,23 @@ def _resolve_prompts(motion: str | None, positive_prompt: str | None,
     return positive_prompt, DEFAULT_NEGATIVE if negative_prompt is None else negative_prompt
 
 
+def wan_frame_count(frames: int) -> int:
+    """Return the smallest WAN length (4n+1) covering the requested output."""
+    if type(frames) is not int or not 1 <= frames <= MAX_FRAMES:
+        raise ValueError(f"Output frame count must be an integer from 1 to {MAX_FRAMES}, got {frames!r}")
+    return frames + (1 - frames) % 4
+
+
 def build_workflow(animation_name: str, keyframe_image: str, frames: int = NUM_FRAMES,
                    tiled_decode: bool = False, *, motion: str | None = None,
                    positive_prompt: str | None = None, negative_prompt: str | None = None) -> dict:
-    if frames < 1 or (frames - 1) % 4:
-        raise ValueError(f"WAN frame count must be positive and satisfy 4n+1, got {frames}")
+    wan_frames = wan_frame_count(frames)
     wf = json.loads(WORKFLOW_PATH.read_text(encoding="utf-8"))
 
     # Match by _meta.title rather than node id / prompt text — text content
     # can be edited by the user in a way that fools a content heuristic.
     # Titles are stable in the JSON we author.
-    load_image = save_video = cond_node = pos_text = neg_text = None
+    load_image = create_video = save_video = cond_node = pos_text = neg_text = None
     sampler_nodes_list: list[str] = []
     for nid, node in wf.items():
         ct = node.get("class_type")
@@ -100,7 +108,7 @@ def build_workflow(animation_name: str, keyframe_image: str, frames: int = NUM_F
             node["class_type"] = "VAEDecodeTiled"
             node["inputs"].update(tile_size=256, overlap=64, temporal_size=16, temporal_overlap=4)
         elif ct == "CreateVideo":
-            node["inputs"]["fps"] = FPS
+            create_video = nid
         elif ct == "SaveVideo":
             save_video = nid
         elif ct == "WanImageToVideo":
@@ -110,7 +118,7 @@ def build_workflow(animation_name: str, keyframe_image: str, frames: int = NUM_F
         n for n, v in [
             ("load_image", load_image), ("pos_text", pos_text),
             ("neg_text", neg_text), ("cond_node", cond_node),
-            ("save_video", save_video),
+            ("create_video", create_video), ("save_video", save_video),
         ] if v is None
     ]
     if missing or not sampler_nodes_list:
@@ -125,7 +133,18 @@ def build_workflow(animation_name: str, keyframe_image: str, frames: int = NUM_F
     wf[neg_text]["inputs"]["text"] = negative
     for nid in sampler_nodes_list:
         wf[nid]["inputs"]["noise_seed"] = SEED
-    wf[cond_node]["inputs"]["length"] = frames
+    wf[cond_node]["inputs"]["length"] = wan_frames
+    video = wf[create_video]["inputs"]
+    video["fps"] = FPS
+    if wan_frames != frames:
+        # Keep the reference frame and trim only the tail, before MP4 encoding.
+        trim_id = str(max(map(int, wf)) + 1)
+        wf[trim_id] = {
+            "class_type": "ImageFromBatch",
+            "inputs": {"image": video["images"], "batch_index": 0, "length": frames},
+            "_meta": {"title": "Keep requested frames"},
+        }
+        video["images"] = [trim_id, 0]
     wf[save_video]["inputs"]["filename_prefix"] = (
         f"character_pipeline/base_animations/{animation_name}/{animation_name}"
     )
@@ -165,6 +184,7 @@ def main() -> None:
     parser.add_argument("--tiled-decode", action="store_true", help="Use spatial and temporal VAE tiles")
     args = parser.parse_args()
     try:
+        wan_frame_count(args.frames)
         _resolve_prompts(args.motion, args.positive_prompt, args.negative_prompt)
     except ValueError as error:
         parser.error(str(error))
