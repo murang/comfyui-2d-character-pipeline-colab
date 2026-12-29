@@ -31,7 +31,7 @@ def video_frames(python: Path, clip: Path, expected: int | None = None) -> int:
         detail = result.stderr.strip().rpartition("\n")[2] or f"退出码 {result.returncode}"
         if result.returncode == 2:
             raise ValueError(f"{clip.name} 无法解码。{detail[:500]}")
-        raise RuntimeError(f"检查 {clip.name} 失败，请检查第 3 格环境和文件权限。{detail[:500]}")
+        raise RuntimeError(f"检查 {clip.name} 失败，请检查运行环境和文件权限。{detail[:500]}")
     count = int(result.stdout)
     # ImageFromBatch.length in the pinned ComfyUI release is capped at 4096.
     if count > 4096:
@@ -42,7 +42,7 @@ def video_frames(python: Path, clip: Path, expected: int | None = None) -> int:
 
 
 def video_stamp(clip: Path) -> tuple[int, int, int]:
-    # Avoid another decode in step 5. A replacement can preserve mtime and size.
+    # Avoid decoding again during export. A replacement can preserve mtime and size.
     stat = clip.stat()
     return stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 

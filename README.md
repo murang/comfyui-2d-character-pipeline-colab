@@ -95,15 +95,30 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 
 ## Google Colab · A100 / G4 / L4
 
-[在 Colab 打开角色动作工作台](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb)，在「运行时 → 更改运行时类型」选择 A100、G4 或 L4。无需在本机安装 ComfyUI 或上传源码包。第 2 格默认挂载 Google Drive 保存结果并缓存模型。如需仅使用 Colab 临时磁盘，可同时取消勾选 `SAVE_TO_DRIVE` 和 `CACHE_MODELS_ON_DRIVE`。
+[在 Colab 打开角色动作工作台](https://colab.research.google.com/github/murang/comfyui-2d-character-pipeline-colab/blob/main/colab/character_animation.ipynb)，在「运行时 → 更改运行时类型」选择 A100、G4 或 L4。无需在本机安装 ComfyUI 或上传源码包。
 
-生成新视频需要一张角色全身图（PNG、JPG、JPEG 或 WebP）和提示词文件（一个或多个 TXT，或一个 JSON）。首次试跑可下载[精灵参考图](samples/inputs/forest_scout.png)和[挥手提示词](samples/inputs/wave.txt)。示例图也需要手动上传。
+**首次依次运行 1 → 2 → 3 → 4，同一运行时换素材只需运行 2 → 3 → 4。** 只需要视频时可停在第 3 格。
 
-1. **上传素材**。第 1 格可以一次选齐，也可以先选提示词或参考图，文件可放在不同文件夹。
-2. **补齐素材，检查首帧和动作**。第 2 格从 GitHub 拉取 `main` 分支，显示提交号并检查 GPU。如果先传了 `jump.txt`，本格会自动打开选择窗口，只需补传参考图。如果先传了图片，就只补传提示词。取消补传后可直接重跑第 2 格，第 1 格的文件会保留。核对居中补白的首帧和每个动作的提示词。默认 33 帧，可选 17 帧试跑或 49 帧长动作。
-3. **准备模型**。第 3 格安装 ComfyUI 和节点，并下载、校验四份 W2 模型。L4 或可用显存低于 32 GiB 时自动分块解码。
-4. **生成视频**。第 4 格用同一张首帧和各自的提示词分别生成 512×512、16 fps 的 MP4。重跑时会解码检查已有视频，只补做缺失、损坏或帧数不符的动作。
-5. **导出图集**。第 5 格先核对整批视频，再按需用 BiRefNet 去背景，生成每帧 128×128 的横排透明 PNG。取消勾选 `COLOR` 可导出灰度版。默认显示 Drive 保存目录，关闭 `SAVE_TO_DRIVE` 后会自动下载 ZIP。
+1. **初始化环境**。第 1 格拉取 GitHub `main` 分支、检查 GPU、安装并启动 ComfyUI，默认准备 WAN 模型。L4 或可用显存低于 32 GiB 时自动分块解码。默认挂载 Google Drive。仅使用临时磁盘时，取消勾选 `SAVE_TO_DRIVE` 和 `CACHE_MODELS_ON_DRIVE`。
+2. **选择素材和帧数**。第一次选「上传新素材」，上传一张角色全身图（PNG、JPG、JPEG 或 WebP）。单个动作可直接填写 `PROMPT`，留空时请上传一个或多个 TXT，或一个 JSON。图片和提示词文件可一起上传，也能分两次选齐。检查首帧预览和动作清单后再继续。默认 33 帧，可选 17 帧试跑或 49 帧长动作。
+3. **生成视频**。第 3 格用同一张首帧和各自的提示词分别生成 512×512、16 fps 的 MP4。重跑时会解码检查已有视频，只补做缺失、损坏或帧数不符的动作。
+4. **导出图集**。第 4 格先核对整批视频，首次需要去背景时准备 BiRefNet，生成每帧 128×128 的横排透明 PNG。取消勾选 `COLOR` 可导出灰度版。默认显示 Drive 保存目录，关闭 `SAVE_TO_DRIVE` 后会自动下载 ZIP。
+
+首次试跑可下载[精灵参考图](samples/inputs/forest_scout.png)和[挥手提示词](samples/inputs/wave.txt)，在第 2 格一起上传。
+
+### 换角色或动作
+
+在第 2 格修改 `INPUT_MODE`。每次成功运行都会创建独立批次，之前的文件保留在原目录。当前运行时会记住最近一次成功准备的参考图和整组提示词。
+
+| 想做的事 | INPUT_MODE | 本次需要提供的素材 |
+| --- | --- | --- |
+| 换动作 | 只换提示词 | 填写 `PROMPT` 或清空后上传新 TXT / JSON，替换整组动作 |
+| 换角色 | 只换参考图 | 一张新图，保留原动作名、正向和反向提示词 |
+| 换帧数 | 沿用上次素材 | 只改 `FRAMES`，无需上传 |
+| 同时换图和动作 | 上传新素材 | 新图和新提示词 |
+| 用已有视频导出图集 | 从 MP4 导出 | 在 `RESUME_MP4` 填入 Colab 或 Drive 的 MP4 路径 |
+
+「只换参考图」和「沿用上次素材」会忽略 `PROMPT` 输入框中的文字。重启运行时后，可将之前批次的 `reference.png` 和 `prompts.json` 作为新素材上传。
 
 ### 如何写提示词
 
@@ -126,19 +141,19 @@ For the full pipeline overview and design rationale, see **[`docs/pipeline-overv
 
 ### 保存与恢复
 
-生成或导出中断时，**保留当前 Colab 会话，重跑出错的第 4 或第 5 格**。重跑第 2 格会创建新批次。
+生成或导出中断时，**保留当前 Colab 会话，重跑出错的第 3 或第 4 格**。重跑第 2 格会创建新批次。
 
-- 第 5 格列出未完成或已变动的视频时，先重跑第 4 格，再运行第 5 格。重跑第 5 格会校验并复用当前视频对应的图集。图集齐全时无需启动 ComfyUI 或准备模型即可重新下载。
+- 第 4 格列出未完成或已变动的视频时，先重跑第 3 格，再运行第 4 格。重跑第 4 格会校验并复用当前视频对应的图集。图集齐全时无需启动 ComfyUI 或准备模型即可重新下载。
 - 已收到任务 ID 时，重跑相同任务会先核对 ComfyUI 队列和历史记录。若提交时连接中断、未收到 ID，请先确认任务状态，避免重复生成。服务已退出时，下次需要推理会自动重启。
 - 报错时请保留动作名、任务 ID、出错节点和异常信息。服务日志在 `/content/ComfyUI/.colab-runtime/server.log`，服务重启会保留之前的日志。释放运行时后，临时文件和任务记录会丢失。
 
-如果模型下载中断，请保留当前运行时，直接重跑出错的第 3 格或第 5 格。下载器默认使用 HTTP 续传，遇到临时网络故障会自动重试。看到 `[skip]` 表示该文件已经通过校验，`[ready]` 表示新文件已就绪。若仍失败，请查看 `[error]` 后的文件名及 HTTP 状态或异常类型。
+如果模型下载中断，请保留当前运行时，直接重跑提示下载失败的那一格。下载器默认使用 HTTP 续传，遇到临时网络故障会自动重试。看到 `[skip]` 表示该文件已经通过校验，`[ready]` 表示新文件已就绪。若仍失败，请查看 `[error]` 后的文件名及 HTTP 状态或异常类型。
 
-上传和生成的文件都在 Git 仓库之外。将批次目录中的 `reference.png` 和 `prompts.json` 一起重新上传，即可复用本批次的首帧和完整提示词。
+上传和生成的文件都在 Git 仓库之外。第 1 格的三个选项分别控制保存位置、模型缓存和 WAN 准备时机。
 
 - `SAVE_TO_DRIVE` 默认开启，将首帧、提示词、视频和图集保存到 `我的云端硬盘/CharacterPipeline/runs/<批次>/`。关闭后改存到 `/content/CharacterPipeline/runs/<批次>/`，释放运行时后临时文件会丢失。
 - `CACHE_MODELS_ON_DRIVE` 默认开启，将 WAN 和 BiRefNet 缓存到 `我的云端硬盘/CharacterPipeline/models/`，约需 27 GB。已有的 `wan-models/` 缓存仍可复用。
-- 第 1 格填写 `RESUME_MP4` 指向 Colab 或 Drive 上的已有 MP4，可跳过素材上传、WAN 下载和视频生成，直接导出图集。
+- `PREPARE_WAN` 默认开启。只需从 MP4 导出图集时，在第 1 格取消勾选即可跳过 WAN 下载。之后改为生成新视频时，第 3 格会按需准备 WAN。
 
 在本机终端等待可用 GPU 并接收桌面通知，见 [macOS 和 Windows/WSL 使用说明](docs/colab-gpu-watch.md)。
 

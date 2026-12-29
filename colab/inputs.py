@@ -106,18 +106,18 @@ def _upload_missing(*, need_image: bool) -> dict[str, bytes]:
     from contextlib import chdir
     from google.colab import files
 
-    print(f"已保留第 1 格上传的文件。请在下方补选{missing}。", flush=True)
+    print(f"已保留本次上传的文件。请在下方补选{missing}。", flush=True)
     with tempfile.TemporaryDirectory() as incoming, chdir(incoming):
         extra = files.upload()
     if not extra:
-        raise ValueError(f"已取消补传。第 1 格的文件仍在，请重跑第 2 格补选{missing}。")
+        raise ValueError(f"已取消补传。已选文件仍在，请重跑第 2 格补选{missing}。")
     return extra
 
 
 def prepare_inputs(uploads: dict[str, bytes], run_dir: Path) -> list[Action]:
     """In Colab, ask for missing files and retain valid additions for cell reruns."""
     if not uploads:
-        raise ValueError("请先在第 1 格上传参考图或提示词。")
+        raise ValueError("请先在第 2 格上传参考图或提示词。")
     images, prompts = _split_uploads(uploads)
     extra = {}
     if not prompts:

@@ -193,19 +193,19 @@ def workflow_job(root: Path, stage: str, action: str):
         yield
     except Exception as error:
         code = _process.poll() if _process is not None else None
-        step = 4 if stage == "W2" else 5
+        step = "生成视频" if stage == "W2" else "导出图集"
         reason = f"{type(error).__name__} · {error}"
         if code is not None:
-            hint = f"ComfyUI 已退出（退出码 {code}），重跑第 {step} 格会重新启动服务。"
+            hint = f"ComfyUI 已退出（退出码 {code}），重跑「{step}」会重新启动服务。"
         elif "out of memory" in reason.lower() or "OutOfMemoryError" in reason:
             hint = "显存不足。请释放其他任务占用的显存。"
             hint += "也可从第 2 格改用 17 帧。" if stage == "W2" else "恢复外部视频时可先缩短视频或降低分辨率。"
         elif "unconfirmed" in reason:
             hint = "未收到任务 ID，任务可能仍在执行。请先检查服务日志和队列，避免重复提交。"
         elif isinstance(error, TimeoutError) or "/history" in reason:
-            hint = f"连接恢复后重跑第 {step} 格，会先查询原任务的队列和历史记录。"
+            hint = f"连接恢复后重跑「{step}」，会先查询原任务的队列和历史记录。"
         else:
-            hint = f"排除错误后重跑第 {step} 格，已通过校验的结果会保留。"
+            hint = f"排除错误后重跑「{step}」，已通过校验的结果会保留。"
         # Only expose stack locations from this job. Exception text from the
         # structured API is already filtered, raw server output may contain secrets.
         locations = []
